@@ -1,137 +1,557 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:hive/hive.dart';
+import 'package:treehole_sdk/treehole_sdk.dart';
 
-import '../models/device_fingerprint.dart';
 import '../app_navigator.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_dimens_accent.dart';
 import 'account_display.dart';
 import 'api.dart';
 import 'avatar_storage.dart';
-import 'binding_cache.dart';
 import 'device_credential_store.dart';
-import 'device_fingerprint.dart';
+import 'phone_account_store.dart';
+import 'phone_auth_service.dart';
 import 'realtime_service.dart';
 import 'storage.dart';
 
-/// Session 管理服务
+/// Session 管理服务（短信认证 v2）。
 ///
-/// 统一管理 session 的申请和校验。
-/// 调用时机：每次唤出输入框时（回复栏、注册页等）。
+/// 账号按 userId 保存在 [PhoneAccountStore]：Session（30 分钟）与续期令牌
+/// （每次成功续签后 30 天）成对存放。调用时机：App 启动 / 回前台、每次唤出
+/// 输入框或发起带登录态的请求之前。
 ///
 /// 逻辑：
-///   1. 本地有 session → 校验有效性 → 有效则继续
-///   2. 确认当前账号在本机仍为 live 绑定（active / unbind_pending）
-///      - unbind_pending（解绑冷却期）仍保留令牌与 session，可继续使用
-///      - 已 unbound（不在列表中）→ 清本地该账号令牌，尝试本机其他账户
-///   3. 无 session 或无效 → 用 user_token + device_secret 申请
-///      - DEVICE_NOT_BOUND（正式解绑后）→ 同上，清账号并尝试其他账户
+///   1. 没有当前账号 → 未登录，交给手机号登录页
+///   2. Session 临近到期或已过期 → 调 refreshPhoneSession() 续签；
+///      同一账号同时只有一个续签请求，成功后一次性保存新的 Session 和令牌，
+///      再用新会话重连实时连接
+///   3. 续期令牌失效（PHONE_SESSION_INVALID）→ 移除该账号，重新短信登录
+///   4. 同机多账号：切换只换当前账号，请求与实时连接随之切换
+enum AccountAccess { signedOut, ready, unavailable, reauthenticate }
+
+enum LocalLogoutResult { revoked, localOnly, unchanged }
+
 class SessionService {
   static final SessionService instance = SessionService._();
 
-  /// 本机仍视为已登录的绑定状态（冷却期内不踢下线）
-  static const _liveBindingStatuses = {'active', 'unbind_pending'};
+  /// 距到期不足该时长就提前续签
+  static const refreshLead = Duration(minutes: 2);
 
-  /// 正在进行的 ensureSession 调用，用于让并发调用者等待而非直接失败
+  /// 测试用：跳过实时连接的建立（单元测试里不建 Socket.IO 连接）
+  @visibleForTesting
+  static bool debugSkipRealtime = false;
+
+  /// 正在进行的 ensureSession 调用，让并发调用者等待而非直接失败
   Completer<bool>? _pending;
 
-  /// WS 推送处理中，避免与 ensureSession 重入打架
-  Completer<void>? _wsHandling;
-  bool _insideWsHandler = false;
+  /// 上述调用开始时的当前账号；等待期间若账号已切换，要按新账号重新确认
+  int? _pendingUserId;
+
+  /// 各账号正在进行的续签：同一账号同时只发一个请求
+  final Map<(int, String), Future<bool>> _refreshing = {};
+
+  /// 收到 401 等「服务端认为 Session 已失效」的信号：下次 ensureSession 立即续签
+  final Set<(int, int, String)> _rejectedAccess = {};
 
   /// 退出登录进行中：阻断 ensureSession 与 WS 推送触发自动重建
   bool _loggingOut = false;
+  final Map<int, int> _replacingSessions = {};
 
-  /// 正在进行的注册激活恢复，避免注册页与启动恢复并发重入
-  Completer<bool>? _pendingActivation;
+  /// Invalidation still removes the old credentials, but must not pop the login route.
+  Future<T> runPhoneSignIn<T>(Future<T> Function() submit) async {
+    final id = (await PhoneAccountStore.current())?.sessionId;
+    if (id == null) return submit();
+    _replacingSessions.update(id, (count) => count + 1, ifAbsent: () => 1);
+    try {
+      return await submit();
+    } finally {
+      final remaining = _replacingSessions[id]! - 1;
+      if (remaining == 0) {
+        _replacingSessions.remove(id);
+      } else {
+        _replacingSessions[id] = remaining;
+      }
+    }
+  }
 
-  /// 最近一次 session 校验通过的时间；短期内重复调用跳过网络校验
-  DateTime? _lastValidatedAt;
-  static const _validationCacheTtl = Duration(minutes: 5);
+  int? _changingPhoneSession;
+  bool _deferredInvalidation = false;
+  final Map<int, bool> _localRevocations = {};
 
   SessionService._() {
     RealtimeService.instance.bindHandlers(
-      bindingUnbound: (info) {
-        unawaited(handleBindingUnboundFromWs(info));
-      },
-      sessionInvalidated: () {
-        unawaited(handleSessionInvalidatedFromWs());
+      // v2 没有设备绑定，旧版的解绑推送不再处理
+      bindingUnbound: (_) {},
+      sessionInvalidated: (id) {
+        unawaited(handleSessionInvalidatedFromWs(id));
       },
     );
   }
 
-  /// 使校验缓存失效（收到 401 等 session 失效信号时调用）
-  void invalidate() => _lastValidatedAt = null;
-
-  /// 确保当前有有效 session。
-  ///
-  /// 返回 true 表示 session 已就绪可用，false 表示无法获取 session。
-  Future<bool> ensureSession() async {
-    if (_loggingOut) return false;
-    if (!_insideWsHandler && _wsHandling != null) {
-      await _wsHandling!.future;
-    }
-    if (_pending != null) return _pending!.future;
-    _pending = Completer<bool>();
-    try {
-      // registerV2/smsRegister 已建号但尚未完成激活时，必须优先补建
-      // binding/session。若走普通 ensureSession，DEVICE_NOT_BOUND 会被当成
-      // 正式解绑并清掉刚保存的 token，导致注册无法恢复。
-      final result = PostStorage.isActivationPending()
-          ? await resumePendingActivation()
-          : await _ensureSessionInternal();
-      if (result) {
-        await _syncRealtime();
-      } else {
-        RealtimeService.instance.disconnect();
-      }
-      _pending!.complete(result);
-      return result;
-    } catch (e) {
-      RealtimeService.instance.disconnect();
-      _pending!.complete(false);
-      rethrow;
-    } finally {
-      _pending = null;
+  /// 使当前 Session 失效（收到 401 等信号时调用）；下次 ensureSession 会续签
+  Future<void> invalidate(PhoneAccount requestAccount) async {
+    final saved = await PhoneAccountStore.byUserId(requestAccount.userId);
+    if (saved != null && _accessKey(saved) == _accessKey(requestAccount)) {
+      _rejectedAccess.add(_accessKey(requestAccount));
     }
   }
 
-  /// Socket.IO：他机解绑 / 本机到期解绑
-  Future<void> handleBindingUnboundFromWs([BindingUnboundInfo? info]) async {
-    if (_loggingOut) return;
-    if (_wsHandling != null) return _wsHandling!.future;
-    _wsHandling = Completer<void>();
-    _insideWsHandler = true;
-    try {
-      debugPrint('[SessionService] WS binding.unbound → failover');
-      // 立刻退回贴文页，避免停在用户/绑定子页
-      _popToPostsPage();
-      invalidate();
-      RealtimeService.instance.disconnect();
-      final token = await DeviceCredentialStore.getUserExternalToken();
-      await _failoverAfterUnbound(
-        failedToken: token,
-        extraCandidates: const [],
-      );
-      if (await DeviceCredentialStore.hasActiveSession()) {
-        await _syncRealtime();
+  (int, int, String) _accessKey(PhoneAccount account) =>
+      (account.userId, account.sessionId, account.sessionSecret);
+
+  /// 确保当前账号有可用 Session。
+  ///
+  /// 返回 true 表示 Session 已就绪可用，false 表示未登录或登录已失效。
+  Future<bool> ensureSession() async {
+    var account = await PhoneAccountStore.current();
+    if (_loggingOut) return false;
+    while (true) {
+      final pending = _pending;
+      if (pending == null) break;
+      final owner = _pendingUserId;
+      final bool ok;
+      try {
+        ok = await pending.future;
+      } catch (_) {
+        break;
       }
-      // 切号或登出后刷新贴文页抽屉 / 用户页展示
-      notifyAccountDisplayChanged();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(_showKickedDialog(info));
-      });
-    } catch (e) {
-      debugPrint('[SessionService] handleBindingUnboundFromWs: $e');
-    } finally {
-      _insideWsHandler = false;
-      _wsHandling!.complete();
-      _wsHandling = null;
+      account = await PhoneAccountStore.current();
+      if (_loggingOut) return false;
+      if (account?.userId == owner) return ok;
+      // 等待期间当前账号已切换（切号 / 退出）：按当前账号重新确认
     }
+    final completer = Completer<bool>();
+    _pending = completer;
+    _pendingUserId = account?.userId;
+    try {
+      final ok = await _ensure();
+      if (ok) {
+        await _syncRealtime();
+      } else if ((await PhoneAccountStore.current())?.userId ==
+          account?.userId) {
+        RealtimeService.instance.disconnect();
+      }
+      completer.complete(ok);
+      return ok;
+    } catch (e) {
+      RealtimeService.instance.disconnect();
+      completer.complete(false);
+      rethrow;
+    } finally {
+      _pending = null;
+      _pendingUserId = null;
+    }
+  }
+
+  /// 发起带登录态的请求前取当前 Session；临近到期或已过期时先续签。
+  Future<PhoneAccount?> freshAccount({int? expectedUserId}) async {
+    final initial = await PhoneAccountStore.current();
+    if (initial == null ||
+        (expectedUserId != null && initial.userId != expectedUserId)) {
+      return null;
+    }
+    if (!await ensureSession()) return null;
+    final account = await PhoneAccountStore.current();
+    return !_loggingOut && account?.userId == initial.userId ? account : null;
+  }
+
+  Future<AccountAccess> currentAccess() async {
+    final account = await PhoneAccountStore.current();
+    if (account == null) return AccountAccess.signedOut;
+    if (account.expiresAt.isAfter(DateTime.now()) &&
+        !_rejectedAccess.contains(_accessKey(account))) {
+      return AccountAccess.ready;
+    }
+    return account.refreshUncertain
+        ? AccountAccess.reauthenticate
+        : AccountAccess.unavailable;
+  }
+
+  Future<TreeholeSession?> freshSession() async {
+    final account = await freshAccount();
+    if (account == null) return null;
+    return TreeholeSession(
+      id: account.sessionId,
+      secret: account.sessionSecret,
+    );
+  }
+
+  /// 手机号登录 / 注册 / 认领成功：保存会话、接上实时连接并同步昵称。
+  Future<void> adoptPhoneSession(
+    TreeholePhoneSession session, {
+    bool claimedLegacy = false,
+    String? displayName,
+  }) async {
+    await PhoneAuthService.persistSession(
+      session,
+      claimedLegacy: claimedLegacy,
+      displayName: displayName,
+    );
+    notifyAccountDisplayChanged();
+    unawaited(syncProfile());
+  }
+
+  /// 从服务端拉取当前账号昵称，写入展示缓存与账号记录。
+  /// 失败不影响已保存的会话。
+  Future<void> syncProfile() async {
+    try {
+      final account = await freshAccount();
+      if (account == null) return;
+      final profile = await ApiService.getUserProfile(
+        sessionId: account.sessionId,
+        sessionSecret: account.sessionSecret,
+      );
+      final name = profile?.userDisplayId ?? '';
+      if (name.isEmpty) return;
+      await PhoneAccountStore.updateDisplayName(
+        account,
+        name,
+        fromProfile: true,
+        updateActiveDisplay: () => PostStorage.saveDisplayName(name),
+      );
+    } catch (e) {
+      debugPrint('[SessionService] 同步昵称失败: $e');
+    }
+  }
+
+  /// 切换到本机保存的另一个账号：只换当前账号，请求与实时连接随之切换。
+  Future<bool> switchToAccount(int userId) async {
+    if (_loggingOut) return false;
+    final current = await PhoneAccountStore.current();
+    if (current?.userId == userId) return ensureSession();
+    final target = await PhoneAccountStore.byUserId(userId);
+    if (target == null) {
+      ApiService.lastError = '该账号已不在本机';
+      return false;
+    }
+    if (_loggingOut || !await _ensureAccount(target)) return false;
+    final selected = await PhoneAccountStore.setCurrent(
+      userId,
+      acceptCurrent: (id) => !_loggingOut && id == current?.userId,
+    );
+    if (selected == null) return false;
+    RealtimeService.instance.disconnect();
+    await _applyAccountDisplay(selected);
+    notifyAccountDisplayChanged();
+    await _syncRealtime();
+    unawaited(syncProfile());
+    return true;
+  }
+
+  /// 退出当前账号在本机的登录：注销服务端 Session 并移除本机保存的会话。
+  /// 本机还有其他账号时切到最近使用的那个，否则停留未登录态。
+  Future<LocalLogoutResult> logout({int? expectedUserId}) async {
+    if (_loggingOut) return LocalLogoutResult.unchanged;
+    _loggingOut = true;
+    try {
+      final account = await PhoneAccountStore.current();
+      if (account == null ||
+          (expectedUserId != null && account.userId != expectedUserId)) {
+        return LocalLogoutResult.unchanged;
+      }
+      RealtimeService.instance.disconnect();
+      var revoked = false;
+      {
+        try {
+          final pending = _refreshing[(account.userId, account.refreshToken)];
+          if (pending != null) {
+            await pending;
+          } else if (!account.refreshUncertain &&
+              (account.expiresAt.isBefore(DateTime.now()) ||
+                  _rejectedAccess.contains(_accessKey(account)))) {
+            await _refresh(account);
+          }
+          final latest = await PhoneAccountStore.byUserId(account.userId);
+          if (latest?.sessionId == account.sessionId) {
+            revoked = await PhoneAuthService.revokeSession(
+              latest!.sessionId,
+              session: latest.session,
+            );
+          } else if (latest == null) {
+            revoked = true;
+          }
+        } finally {
+          await _dropAccount(
+            account.userId,
+            expectedSessionId: account.sessionId,
+          );
+        }
+      }
+      return revoked ? LocalLogoutResult.revoked : LocalLogoutResult.localOnly;
+    } finally {
+      _loggingOut = false;
+    }
+  }
+
+  Future<bool> closeAccount(int userId) async {
+    final account = await freshAccount(expectedUserId: userId);
+    if (account == null) return false;
+    return _revokeLocal(account, () => ApiService.closeAccount(account));
+  }
+
+  /// 设备页：退出指定设备的登录。退出的是本机当前会话时等同退出登录。
+  Future<bool> revokeDevice(int id, {int? expectedUserId}) async {
+    final account = await freshAccount(expectedUserId: expectedUserId);
+    if (account == null) return false;
+    if (account.sessionId == id) {
+      return _revokeLocal(
+        account,
+        () => PhoneAuthService.revokeSession(id, session: account.session),
+      );
+    }
+    return PhoneAuthService.revokeSession(id, session: account.session);
+  }
+
+  Future<bool> revokeAllDevices({int? expectedUserId}) async {
+    final account = await freshAccount(expectedUserId: expectedUserId);
+    if (account == null) return false;
+    return _revokeLocal(
+      account,
+      () => PhoneAuthService.revokeAllSessions(session: account.session),
+    );
+  }
+
+  Future<bool> _revokeLocal(
+    PhoneAccount account,
+    Future<bool> Function() revoke,
+  ) async {
+    final id = account.sessionId;
+    if (_localRevocations.containsKey(id)) return false;
+    _localRevocations[id] = false;
+    var revoked = false;
+    try {
+      revoked = await revoke();
+      if (revoked) await _dropAccount(account.userId, expectedSessionId: id);
+      return revoked;
+    } finally {
+      final notified = _localRevocations.remove(id) == true;
+      if (notified && !revoked) {
+        await _dropAccount(account.userId, expectedSessionId: id);
+      }
+    }
+  }
+
+  /// Socket.IO：当前 Session 被服务端注销（他处退出、换绑手机号、令牌重放）
+  Future<void> handleSessionInvalidatedFromWs(int sessionId) async {
+    if (_loggingOut) return;
+    if (_localRevocations.containsKey(sessionId)) {
+      _localRevocations[sessionId] = true;
+      return;
+    }
+    final owner = await PhoneAccountStore.current();
+    if (owner == null || owner.sessionId != sessionId) return;
+    if (_localRevocations.containsKey(sessionId)) {
+      _localRevocations[sessionId] = true;
+      return;
+    }
+    if (_changingPhoneSession == sessionId) {
+      _deferredInvalidation = true;
+      return;
+    }
+    debugPrint('[SessionService] WS session.invalidated');
+    final replacing = _replacingSessions.containsKey(sessionId);
+    await _dropAccount(owner.userId, expectedSessionId: sessionId);
+    if (replacing || await PhoneAccountStore.current() != null) return;
+    _popToPostsPage();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showNoticeDialog('当前账号的登录已失效，请重新登录'));
+    });
+  }
+
+  Future<bool> _ensure() async {
+    final account = await PhoneAccountStore.current();
+    if (_loggingOut) return false;
+    if (account == null) {
+      // An upgraded install may retain an old registered flag but only v1 credentials.
+      if (PostStorage.isRegistered()) {
+        await _markLoggedOut();
+        notifyAccountDisplayChanged();
+      }
+      ApiService.lastError = null;
+      return false;
+    }
+    return _ensureAccount(account);
+  }
+
+  Future<bool> _ensureAccount(PhoneAccount account) async {
+    final remaining = account.expiresAt.difference(DateTime.now());
+    final rejected = _rejectedAccess.contains(_accessKey(account));
+    if (!rejected && remaining >= refreshLead) return true;
+    if (account.refreshUncertain) {
+      // 续期令牌可能已在服务端轮换：不再自动重放，Session 过期后重新短信登录。
+      return !rejected && remaining > Duration.zero;
+    }
+    return _refresh(account);
+  }
+
+  Future<bool> _refresh(PhoneAccount account) {
+    final key = (account.userId, account.refreshToken);
+    final running = _refreshing[key];
+    if (running != null) return running;
+    final future = _refreshNow(account);
+    _refreshing[key] = future;
+    return future.whenComplete(() => _refreshing.remove(key));
+  }
+
+  Future<bool> _refreshNow(PhoneAccount account) async {
+    final result = await PhoneAuthService.refreshResult(account.refreshToken);
+    final refreshed = result.session;
+    if (refreshed != null && refreshed.userId == account.userId) {
+      final updated = await PhoneAccountStore.updateIfUnchanged(
+        account,
+        (saved) => saved.copyWith(
+          sessionId: refreshed.session.id,
+          sessionSecret: refreshed.session.secret,
+          refreshToken: refreshed.refreshToken,
+          expiresAt: refreshed.expiresAt,
+          refreshUncertain: false,
+        ),
+      );
+      _rejectedAccess.remove(_accessKey(account));
+      return updated;
+    }
+
+    final err = result.error;
+    final rejected = _rejectedAccess.contains(_accessKey(account));
+    final stillValid = account.expiresAt.isAfter(DateTime.now());
+    if (err == PhoneAuthService.sessionInvalid) {
+      _rejectedAccess.remove(_accessKey(account));
+      await _dropAccount(
+        account.userId,
+        expectedRefreshToken: account.refreshToken,
+      );
+      return false;
+    }
+    if (err == PhoneAuthService.refreshTooSoon) {
+      return stillValid && !rejected;
+    }
+    if (ApiService.isNetworkError(err)) {
+      // An ambiguous network failure must not replay a potentially rotated token.
+      final saved = await PhoneAccountStore.updateIfUnchanged(
+        account,
+        (stored) => stored.copyWith(refreshUncertain: true),
+      );
+      return saved && stillValid && !rejected;
+    }
+    // Service failures (including 5xx) are not proof of logout.
+    return stillValid && !rejected;
+  }
+
+  /// 换绑期间等 HTTP 返回，再按原账号清理，不让失效推送弹掉流程。
+  Future<bool> changePhone(Future<bool?> Function(int userId) open) async {
+    if (_changingPhoneSession != null) return false;
+    final account = await freshAccount();
+    if (account == null || _changingPhoneSession != null) return false;
+    _changingPhoneSession = account.sessionId;
+    _deferredInvalidation = false;
+    var changed = false;
+    try {
+      changed = await open(account.userId) == true;
+      if (changed) {
+        await _dropAccount(
+          account.userId,
+          expectedSessionId: account.sessionId,
+        );
+      }
+      return changed;
+    } finally {
+      _changingPhoneSession = null;
+      if (!changed && _deferredInvalidation) {
+        await handleSessionInvalidatedFromWs(account.sessionId);
+      }
+    }
+  }
+
+  Future<void> _dropAccount(
+    int userId, {
+    String? expectedRefreshToken,
+    int? expectedSessionId,
+  }) async {
+    if (expectedSessionId != null) {
+      _rejectedAccess.removeWhere(
+        (key) => key.$1 == userId && key.$2 == expectedSessionId,
+      );
+    }
+    final wasActive = await PhoneAccountStore.remove(
+      userId,
+      expectedRefreshToken: expectedRefreshToken,
+      expectedSessionId: expectedSessionId,
+    );
+    if (wasActive) {
+      RealtimeService.instance.disconnect();
+      final fallback = await PhoneAccountStore.current();
+      if (fallback == null) {
+        await _markLoggedOut();
+      } else {
+        await PostStorage.setRegistered(true);
+        await _applyAccountDisplay(fallback);
+      }
+    }
+    notifyAccountDisplayChanged();
+  }
+
+  /// 未登录态。旧版 Session 与设备凭据保留，仍可用于之后认领原账号。
+  Future<void> _markLoggedOut() async {
+    RealtimeService.instance.disconnect();
+    _rejectedAccess.clear();
+    await PostStorage.setRegistered(false);
+    await PostStorage.setActivationPending(false);
+    await PostStorage.clearRegistrationRequestId();
+    await _clearAccountDisplay();
+  }
+
+  /// 头像与昵称按当前账号展示：换账号时清掉上一个账号的缓存
+  Future<void> _applyAccountDisplay(PhoneAccount account) async {
+    await _clearAccountDisplay();
+    await PostStorage.saveDisplayName(account.displayName ?? '');
+  }
+
+  Future<void> _clearAccountDisplay() async {
+    await PostStorage.saveDisplayName('');
+    try {
+      await AvatarStorage.clear();
+    } catch (e) {
+      debugPrint('[SessionService] 清除头像失败: $e');
+    }
+  }
+
+  Future<void> _syncRealtime() async {
+    if (debugSkipRealtime) return;
+    final account = await PhoneAccountStore.current();
+    if (_loggingOut || account == null) {
+      RealtimeService.instance.disconnect();
+      return;
+    }
+    RealtimeService.instance.connect(
+      sessionId: account.sessionId,
+      sessionSecret: account.sessionSecret,
+    );
+  }
+
+  /// 调试面板：只清本机状态、不通知服务端。
+  ///
+  /// [keepLegacyCredentials] 为 true 时保留旧版凭据（仍可认领原账号）；
+  /// 为 false 时连同旧凭据与安装 ID 一起清掉，相当于卸载重装。
+  Future<void> debugClearLocal({bool keepLegacyCredentials = false}) async {
+    if (keepLegacyCredentials) {
+      await PhoneAccountStore.clear();
+    } else {
+      await DeviceCredentialStore.clearAll();
+    }
+    await _markLoggedOut();
+    notifyAccountDisplayChanged();
+  }
+
+  /// 调试面板：把当前账号的 Session 到期时间改到指定时刻（只改本机）。
+  /// 用来在不必等 30 分钟的情况下触发「临近到期 / 已过期」的续签。
+  Future<bool> debugSetSessionExpiry(DateTime expiresAt) async {
+    final account = await PhoneAccountStore.current();
+    if (account == null) return false;
+    await PhoneAccountStore.save(
+      account.copyWith(expiresAt: expiresAt, refreshUncertain: false),
+    );
+    return true;
   }
 
   /// 弹出到根路由（贴文 / SquarePage）
@@ -145,14 +565,11 @@ class SessionService {
     }
   }
 
-  /// 被踢下线提示：说明踢人设备
-  Future<void> _showKickedDialog(BindingUnboundInfo? info) async {
+  Future<void> _showNoticeDialog(String message) async {
     final nav = appNavigatorKey.currentState;
     if (nav == null) return;
     final ctx = nav.overlay?.context;
     if (ctx == null || !ctx.mounted) return;
-
-    final message = _kickedDialogMessage(info);
     try {
       final colors = Theme.of(ctx).extension<AppColors>()!;
       final onSurface = Theme.of(ctx).colorScheme.onSurface;
@@ -198,590 +615,7 @@ class SessionService {
         ),
       );
     } catch (e) {
-      debugPrint('[SessionService] 被踢弹窗失败: $e');
+      debugPrint('[SessionService] 提示弹窗失败: $e');
     }
   }
-
-  static String _kickedDialogMessage(BindingUnboundInfo? info) {
-    if (info == null) {
-      return '你已被踢下线';
-    }
-    if (info.isLocalDue) {
-      final lines = <String>['本机解绑已生效', '你已被踢下线'];
-      final hardware = info.actorHardwareLabel;
-      if (hardware != null) lines.add('设备：$hardware');
-      final ip = info.actorIp?.trim();
-      if (ip != null && ip.isNotEmpty) lines.add('IP：$ip');
-      return lines.join('\n');
-    }
-
-    final lines = <String>['你已被踢下线', '操作设备：${info.actorLabel}'];
-    final hardware = info.actorHardwareLabel;
-    // 备注名与硬件不同时再补一行型号
-    if (hardware != null && hardware != info.actorLabel) {
-      lines.add('型号：$hardware');
-    }
-    final ip = info.actorIp?.trim();
-    if (ip != null && ip.isNotEmpty) {
-      lines.add('IP：$ip');
-    }
-    return lines.join('\n');
-  }
-
-  /// Socket.IO：本机旧 session 被新签发顶掉
-  Future<void> handleSessionInvalidatedFromWs() async {
-    if (_loggingOut) return;
-    if (_wsHandling != null) return _wsHandling!.future;
-    _wsHandling = Completer<void>();
-    _insideWsHandler = true;
-    try {
-      debugPrint('[SessionService] WS session.invalidated → recreate');
-      invalidate();
-      RealtimeService.instance.disconnect();
-      await DeviceCredentialStore.clearSession();
-      await ensureSession();
-    } catch (e) {
-      debugPrint('[SessionService] handleSessionInvalidatedFromWs: $e');
-    } finally {
-      _insideWsHandler = false;
-      _wsHandling!.complete();
-      _wsHandling = null;
-    }
-  }
-
-  /// 退出登录当前账户：注销服务端 session 并清空本机登录态。
-  ///
-  /// 先断开 WebSocket，避免服务端 session.invalidated 推送触发自动重建；
-  /// 服务端注销是尽力而为（网络失败时本地照常登出，服务端 session 待自然过期）。
-  /// 清空本机全部账户令牌缓存后停留未登录态，需重新注册或短信验证码登录。
-  Future<void> logout() async {
-    if (_loggingOut) return;
-    _loggingOut = true;
-    try {
-      RealtimeService.instance.disconnect();
-
-      final sessionId = await DeviceCredentialStore.getSessionId();
-      final sessionSecret = await DeviceCredentialStore.getSessionSecret();
-      if (sessionId != null &&
-          sessionSecret != null &&
-          sessionSecret.isNotEmpty) {
-        await ApiService.logoutSession(
-          sessionId: sessionId,
-          sessionSecret: sessionSecret,
-        );
-      }
-
-      invalidate();
-      final token = await DeviceCredentialStore.getUserExternalToken();
-      await _evictCurrentAccount(token);
-      await _markLoggedOutFully();
-      notifyAccountDisplayChanged();
-    } finally {
-      _loggingOut = false;
-    }
-  }
-
-  Future<void> _syncRealtime() async {
-    final id = await DeviceCredentialStore.getSessionId();
-    final secret = await DeviceCredentialStore.getSessionSecret();
-    if (id == null || secret == null || secret.isEmpty) {
-      RealtimeService.instance.disconnect();
-      return;
-    }
-    RealtimeService.instance.connect(sessionId: id, sessionSecret: secret);
-  }
-
-  Future<bool> _ensureSessionInternal() async {
-    // 未完成的注册激活优先恢复：registerV2 已建号但建绑/会话中断时，
-    // 本机没有任何绑定，走下方 failover 会把待激活账户误判为已解绑清掉
-    if (PostStorage.isActivationPending()) {
-      return resumePendingActivation();
-    }
-
-    final sessionId = await DeviceCredentialStore.getSessionId();
-    final sessionSecret = await DeviceCredentialStore.getSessionSecret();
-
-    if (sessionId != null && sessionSecret != null) {
-      final lastValidated = _lastValidatedAt;
-      final cacheHit =
-          lastValidated != null &&
-          DateTime.now().difference(lastValidated) < _validationCacheTtl;
-
-      if (!cacheHit) {
-        final validateResult = await ApiService.validateSession(
-          sessionId: sessionId,
-          sessionSecret: sessionSecret,
-        );
-        if (validateResult == null || !validateResult.valid) {
-          _lastValidatedAt = null;
-          await DeviceCredentialStore.clearSession();
-        } else {
-          _lastValidatedAt = DateTime.now();
-          return _ensureCurrentAccountBoundOnDevice(
-            sessionId: sessionId,
-            sessionSecret: sessionSecret,
-          );
-        }
-      } else {
-        return _ensureCurrentAccountBoundOnDevice(
-          sessionId: sessionId,
-          sessionSecret: sessionSecret,
-        );
-      }
-    }
-
-    return _createSessionOrFailover();
-  }
-
-  /// 用当前/已知令牌申请 session；正式 unbound 则按最近建 session 切其他账户
-  Future<bool> _createSessionOrFailover() async {
-    final userToken = await DeviceCredentialStore.getUserExternalToken();
-    final deviceSecret = await DeviceCredentialStore.getDeviceSecret();
-
-    if (userToken != null) {
-      if (deviceSecret != null) {
-        final ok = await _tryCreateSession(
-          userToken: userToken,
-          deviceSecret: deviceSecret,
-        );
-        if (ok) return true;
-        final err = ApiService.lastError;
-        // 网络错误不代表 token/secret 失效：不切号、不轮换，下次再试
-        if (ApiService.isNetworkError(err)) return false;
-        // 正式解绑：不再 login 复活当前账户，直接切其他已保存用户
-        if (err == 'DEVICE_NOT_BOUND') {
-          return _failoverAfterUnbound(
-            failedToken: userToken,
-            extraCandidates: const [],
-          );
-        }
-        // secret 失效：login 轮换 secret
-        if (err == 'DEVICE_SECRET_INVALID') {
-          final loginOk = await loginWithToken(userToken);
-          if (loginOk) return true;
-        } else if (err == 'DEVICE_SESSION_LOCKED') {
-          return false;
-        } else {
-          return false;
-        }
-      } else {
-        final loginOk = await loginWithToken(userToken);
-        if (loginOk) return true;
-      }
-
-      return _failoverAfterUnbound(
-        failedToken: userToken,
-        extraCandidates: const [],
-      );
-    }
-
-    final known = await DeviceCredentialStore.getKnownUserTokens();
-    if (known.isEmpty) return false;
-    final ordered = await DeviceCredentialStore.sortTokensByLastSession(known);
-    return _tryCandidateLogins(ordered);
-  }
-
-  /// session 有效时确认当前账号仍在本机 live 绑定列表中
-  Future<bool> _ensureCurrentAccountBoundOnDevice({
-    required int sessionId,
-    required String sessionSecret,
-  }) async {
-    final accounts = await ApiService.listBoundAccounts(
-      sessionId: sessionId,
-      sessionSecret: sessionSecret,
-    );
-    // 网络失败时不误踢登录
-    if (accounts == null) return true;
-
-    // 仅 active / unbind_pending；冷却期内必须保留令牌与 session
-    final live = accounts
-        .where((a) => _liveBindingStatuses.contains(a.status))
-        .toList();
-    final tokens = live
-        .map((a) => a.userToken.trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
-    await DeviceCredentialStore.mergeKnownUserTokens(tokens);
-
-    final current = await DeviceCredentialStore.getUserExternalToken();
-    if (current != null) {
-      final mine = live.where((a) => a.userToken == current);
-      if (mine.isNotEmpty) {
-        // active 与 unbind_pending 均保持登录态
-        return true;
-      }
-      // 不在 live：正式 unbound，不再 login 复活
-    }
-
-    final others = tokens.where((t) => t != current).toList();
-    return _failoverAfterUnbound(failedToken: current, extraCandidates: others);
-  }
-
-  Future<bool> _failoverAfterUnbound({
-    required String? failedToken,
-    required List<String> extraCandidates,
-  }) async {
-    await _evictCurrentAccount(failedToken);
-
-    final known = await DeviceCredentialStore.getKnownUserTokens();
-    final candidates = <String>{...extraCandidates, ...known};
-    if (failedToken != null) candidates.remove(failedToken);
-
-    if (candidates.isEmpty) {
-      await _markLoggedOutFully();
-      return false;
-    }
-
-    final ordered = await DeviceCredentialStore.sortTokensByLastSession(
-      candidates,
-    );
-    final ok = await _tryCandidateLogins(ordered);
-    if (!ok) await _markLoggedOutFully();
-    return ok;
-  }
-
-  Future<bool> _tryCandidateLogins(List<String> tokens) async {
-    for (final token in tokens) {
-      final ok = await loginWithToken(token);
-      if (ok) return true;
-      final err = ApiService.lastError;
-      // 网络错误时保留候选令牌：不代表账户已失效
-      if (ApiService.isNetworkError(err)) continue;
-      if (err == 'DEVICE_NOT_BOUND' || err == 'USER_NOT_FOUND') {
-        await DeviceCredentialStore.removeKnownUserToken(token);
-      }
-    }
-    return false;
-  }
-
-  Future<bool> _tryCreateSession({
-    required String userToken,
-    required String deviceSecret,
-  }) async {
-    final fingerprint = await DeviceFingerprintService.collect();
-    final fingerprintHash = computeFingerprintHash(fingerprint);
-
-    final createResult = await ApiService.createSession(
-      userToken: userToken,
-      deviceSecret: deviceSecret,
-      fingerprintHash: fingerprintHash,
-    );
-
-    if (createResult == null) return false;
-
-    await DeviceCredentialStore.saveUserExternalToken(userToken);
-    await DeviceCredentialStore.mergeKnownUserTokens([userToken]);
-    await DeviceCredentialStore.clearAccountSessions();
-    await DeviceCredentialStore.saveSessionId(createResult.sessionId);
-    await DeviceCredentialStore.saveSessionSecret(createResult.sessionSecret);
-    await DeviceCredentialStore.saveAccountSession(
-      userToken,
-      createResult.sessionId,
-      createResult.sessionSecret,
-    );
-    await DeviceCredentialStore.touchLastSessionAt(userToken);
-    _lastValidatedAt = DateTime.now();
-    await _syncRealtime();
-    return true;
-  }
-
-  /// 本机已有 secret 时建绑（不轮换）；失败再降级 login
-  Future<bool> _bindWithExistingSecret(String userToken) async {
-    final secret = await DeviceCredentialStore.getDeviceSecret();
-    if (secret == null) return loginWithToken(userToken);
-
-    final fingerprint = await DeviceFingerprintService.collect();
-    final fingerprintHash = computeFingerprintHash(fingerprint);
-    final bound = await ApiService.createBinding(
-      userToken: userToken,
-      fingerprintHash: fingerprintHash,
-      deviceSecret: secret,
-    );
-    if (bound == null) {
-      final err = ApiService.lastError;
-      if (ApiService.isNetworkError(err)) return false;
-      if (err == 'DEVICE_SESSION_LOCKED') return false;
-      // secret 无效等 → login 轮换
-      if (err == 'DEVICE_SECRET_INVALID' ||
-          err == 'DEVICE_NOT_FOUND' ||
-          err == 'FINGERPRINT_MISMATCH') {
-        return loginWithToken(userToken);
-      }
-      // 其他建绑错误（含 transfer）直接失败，避免误轮换
-      if (err == 'TRANSFER_REQUIRED' ||
-          err == 'TRANSFER_INVALID' ||
-          err == 'REBIND_COOLDOWN') {
-        return false;
-      }
-      return loginWithToken(userToken);
-    }
-
-    await DeviceCredentialStore.saveDeviceId(bound.deviceId);
-    await DeviceCredentialStore.saveUserExternalToken(userToken);
-    await DeviceCredentialStore.mergeKnownUserTokens([userToken]);
-    return _tryCreateSession(userToken: userToken, deviceSecret: secret);
-  }
-
-  /// 已有账户登录本机：`POST /user/login`（轮换 secret）后再 `session/create`
-  Future<bool> loginWithToken(String userToken) async {
-    final token = userToken.trim();
-    if (token.isEmpty) {
-      ApiService.lastError = 'TOKEN_EMPTY';
-      return false;
-    }
-
-    final fingerprint = await DeviceFingerprintService.collect();
-    final fingerprintHash = computeFingerprintHash(fingerprint);
-    final result = await ApiService.login(
-      userToken: token,
-      fingerprintHash: fingerprintHash,
-    );
-    if (result == null) return false;
-
-    invalidate();
-    // login 下发的新 secret 必须覆盖本地，旧值已失效
-    await DeviceCredentialStore.saveDeviceSecret(result.deviceSecret);
-    await DeviceCredentialStore.saveUserExternalToken(token);
-    await DeviceCredentialStore.mergeKnownUserTokens([token]);
-    await DeviceCredentialStore.saveDeviceId(result.deviceId);
-    await DeviceCredentialStore.clearSession();
-    return _tryCreateSession(
-      userToken: token,
-      deviceSecret: result.deviceSecret,
-    );
-  }
-
-  /// 切换到本机已绑定的其他账户。
-  ///
-  /// 一设备一 session：不可复用他户旧 session；走 session/create（必要时先建绑）。
-  /// [displayNameHint] 列表里已知昵称，成功后立刻写入，再拉 profile 校正。
-  Future<bool> switchToAccount(
-    String userToken, {
-    String? displayNameHint,
-  }) async {
-    final token = userToken.trim();
-    if (token.isEmpty) {
-      ApiService.lastError = 'TOKEN_EMPTY';
-      return false;
-    }
-
-    final current = (await DeviceCredentialStore.getUserExternalToken())
-        ?.trim();
-    if (current != null && current == token) {
-      return ensureSession();
-    }
-
-    final deviceSecret = await DeviceCredentialStore.getDeviceSecret();
-    if (deviceSecret != null) {
-      final created = await _tryCreateSession(
-        userToken: token,
-        deviceSecret: deviceSecret,
-      );
-      if (created) {
-        await _applySwitchedAccountDisplay(displayNameHint);
-        return true;
-      }
-
-      final err = ApiService.lastError;
-      if (err == 'DEVICE_SESSION_LOCKED') return false;
-      if (err == 'DEVICE_NOT_BOUND') {
-        final boundOk = await _bindWithExistingSecret(token);
-        if (boundOk) await _applySwitchedAccountDisplay(displayNameHint);
-        return boundOk;
-      }
-      final needLogin =
-          err == 'DEVICE_SECRET_INVALID' ||
-          err == 'DEVICE_NOT_FOUND' ||
-          err == 'FINGERPRINT_MISMATCH';
-      if (!needLogin) return false;
-    }
-
-    final loginOk = await loginWithToken(token);
-    if (loginOk) await _applySwitchedAccountDisplay(displayNameHint);
-    return loginOk;
-  }
-
-  /// 注册后激活：先尝试直接建 session，仅在确认未绑定后才建绑。
-  ///
-  /// 幂等：重复调用不会重复建号/建绑——
-  ///   - sms/register 已一步建绑；普通注册重试时绑定也可能已建好
-  ///     （上次在 session/create 才失败），直接补建 session 即可；
-  ///   - 全新注册（无任何绑定）session/create 返回 DEVICE_NOT_BOUND，
-  ///     再走 binding/create → session/create。
-  /// 网络错误返回 false 且不轮换 secret、不切号，交由调用方重试。
-  Future<bool> activateAfterRegister(String userToken) async {
-    final token = userToken.trim();
-    if (token.isEmpty) {
-      ApiService.lastError = 'TOKEN_EMPTY';
-      return false;
-    }
-    final secret = await DeviceCredentialStore.getDeviceSecret();
-    if (secret == null) return loginWithToken(token);
-
-    final ok = await _tryCreateSession(userToken: token, deviceSecret: secret);
-    if (ok) return true;
-
-    final err = ApiService.lastError;
-    if (ApiService.isNetworkError(err)) return false;
-    if (err == 'DEVICE_NOT_BOUND' || err == 'DEVICE_NOT_FOUND') {
-      return _bindWithExistingSecret(token);
-    }
-    if (err == 'DEVICE_SECRET_INVALID' || err == 'FINGERPRINT_MISMATCH') {
-      return loginWithToken(token);
-    }
-    // DEVICE_SESSION_LOCKED / RATE_LIMITED 等：不降级，保留现状供重试
-    return false;
-  }
-
-  /// 恢复未完成的注册激活（应用重启 / 注册页重进时调用）。
-  ///
-  /// registerV2 成功后、session 建立前中断会置 activationPending；
-  /// 此处仅凭本地已保存的 token + device secret 补建绑定/会话，
-  /// 绝不重新调用注册接口。成功后置 registered=true 并清除 pending。
-  Future<bool> resumePendingActivation() async {
-    if (!PostStorage.isActivationPending()) return false;
-    if (_pendingActivation != null) return _pendingActivation!.future;
-    _pendingActivation = Completer<bool>();
-    try {
-      final token = await DeviceCredentialStore.getUserExternalToken();
-      if (token == null || token.trim().isEmpty) {
-        // 凭证已丢失（如调试清数据）：无法恢复，清除 pending 避免死循环
-        await PostStorage.setActivationPending(false);
-        await PostStorage.clearRegistrationRequestId();
-        ApiService.lastError = '待激活账号凭证已丢失，请使用短信找回账户';
-        _pendingActivation!.complete(false);
-        return false;
-      }
-      final ok = await activateAfterRegister(token);
-      if (ok) {
-        await PostStorage.setActivationPending(false);
-        await PostStorage.clearRegistrationRequestId();
-        await PostStorage.setRegistered(true);
-        notifyAccountDisplayChanged();
-      }
-      _pendingActivation!.complete(ok);
-      return ok;
-    } catch (e) {
-      ApiService.lastError = '恢复注册会话失败，请重试';
-      if (!_pendingActivation!.isCompleted) {
-        _pendingActivation!.complete(false);
-      }
-      return false;
-    } finally {
-      _pendingActivation = null;
-    }
-  }
-
-  /// 切换成功后：清头像 → 立刻写入提示昵称 → 拉 profile 校正显示名
-  Future<void> _applySwitchedAccountDisplay(String? displayNameHint) async {
-    try {
-      await AvatarStorage.clear();
-    } catch (e) {
-      debugPrint('[SessionService] 清除头像失败: $e');
-    }
-
-    final hint = displayNameHint?.trim() ?? '';
-    await PostStorage.saveDisplayName(hint);
-
-    final id = await DeviceCredentialStore.getSessionId();
-    final secret = await DeviceCredentialStore.getSessionSecret();
-    if (id == null || secret == null) return;
-
-    final profile = await ApiService.getUserProfile(
-      sessionId: id,
-      sessionSecret: secret,
-    );
-    if (profile != null && profile.userDisplayId.isNotEmpty) {
-      await PostStorage.saveDisplayName(profile.userDisplayId);
-    }
-  }
-
-  /// 清当前账号本地凭证与展示缓存（保留 device_secret）
-  Future<void> _evictCurrentAccount(String? token) async {
-    invalidate();
-    RealtimeService.instance.disconnect();
-    await DeviceCredentialStore.clearUserAccount();
-    if (token != null && token.isNotEmpty) {
-      await DeviceCredentialStore.removeKnownUserToken(token);
-    }
-    await PostStorage.saveDisplayName('');
-    try {
-      await AvatarStorage.clear();
-    } catch (e) {
-      debugPrint('[SessionService] 清除头像失败: $e');
-    }
-    try {
-      if (Hive.isBoxOpen('binding_cache')) {
-        await Hive.box('binding_cache').clear();
-      }
-      BindingCache.invalidateMemory();
-    } catch (e) {
-      debugPrint('[SessionService] 清除绑定缓存失败: $e');
-    }
-  }
-
-  Future<void> _markLoggedOutFully() async {
-    RealtimeService.instance.disconnect();
-    await PostStorage.setRegistered(false);
-    await PostStorage.setActivationPending(false);
-    await PostStorage.clearRegistrationRequestId();
-    await DeviceCredentialStore.saveKnownUserTokens([]);
-    await DeviceCredentialStore.clearAccountSessions();
-    await DeviceCredentialStore.clearAccountSessionMeta();
-  }
-
-  /// 计算设备指纹的 SHA-256 hex（每次 session 申请实时采集后计算，不持久化）
-  ///
-  /// 与后端 FingerprintService.computeHardwareHash() v2 保持一致：
-  /// 仅含严格硬件身份字段；数组 sort 后用逗号拼接；所有值用 | 连接后 SHA-256。
-  /// 可变字段（ROM 构建信息、systemFeatures、serialNumber 等）已排除，见 advice.md。
-  static String computeFingerprintHash(DeviceFingerprint fp) {
-    final values = <String>[];
-
-    void add(String value) => values.add(value);
-
-    if (fp.platform == DevicePlatform.android && fp.android != null) {
-      final a = fp.android!;
-
-      add(a.build.board);
-      add(a.build.brand);
-      add(a.build.device);
-      add(a.build.hardware);
-      add(a.build.manufacturer);
-      add(a.build.model);
-      add(a.build.product);
-
-      add(_sortedJoin(a.abi.supportedAbis));
-      add(_sortedJoin(a.abi.supported32BitAbis));
-      add(_sortedJoin(a.abi.supported64BitAbis));
-
-      add(_boolString(a.hardware.isPhysicalDevice));
-      add(a.hardware.physicalRamSize.toString());
-      add(a.hardware.totalDiskSize.toString());
-    } else if (fp.platform == DevicePlatform.ios && fp.ios != null) {
-      final i = fp.ios!;
-
-      add(i.device.model);
-      add(i.device.modelName);
-      add(i.device.systemName);
-      add(i.device.localizedModel);
-      add(_boolString(i.device.isPhysicalDevice));
-      add(_boolString(i.device.isiOSAppOnMac));
-      add(i.storage.physicalRamSize.toString());
-      add(i.utsname.sysname);
-      add(i.utsname.machine);
-    } else {
-      final jsonStr = jsonEncode(fp.toJson());
-      return sha256.convert(utf8.encode(jsonStr)).toString();
-    }
-
-    return sha256.convert(utf8.encode(values.join('|'))).toString();
-  }
-
-  static String _sortedJoin(List<String> values) {
-    final copy = [...values]..sort();
-    return copy.join(',');
-  }
-
-  static String _boolString(bool value) => value ? 'true' : 'false';
 }

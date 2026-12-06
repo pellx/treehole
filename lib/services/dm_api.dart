@@ -3,9 +3,9 @@ import 'message_sync.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'device_credential_store.dart';
+import '../config/api_config.dart';
+import 'phone_account_store.dart';
 import 'session_service.dart';
-import 'api.dart';
 import 'realtime_service.dart';
 
 class DmException implements Exception {
@@ -17,65 +17,81 @@ class DmException implements Exception {
   String toString() => message;
 }
 
-/// One instance belongs to one authenticated session; never reuse after switching.
+/// One instance belongs to one account; never reuse after switching.
 class DmApi {
-  final int sessionId;
-  final String sessionSecret;
   final http.Client _client = http.Client();
-  final String accountToken;
-  DmApi._(this.sessionId, this.sessionSecret, this.accountToken);
-  Future<MessageSync> _sync() async =>
-      MessageSync(await MessageCache.open(accountToken), _request);
+  final int _userId;
+  String get accountKey => 'user:$_userId';
 
+  int sessionId;
+  String sessionSecret;
+  DmApi._(PhoneAccount account)
+    : _userId = account.userId,
+      sessionId = account.sessionId,
+      sessionSecret = account.sessionSecret;
+  Future<MessageSync> _sync() async =>
+      MessageSync(await MessageCache.open(accountKey), _request);
+
+  /// 不发起网络请求：只打开当前账号的本地缓存。
   static Future<DmApi?> openLocal() async {
-    final id = await DeviceCredentialStore.getSessionId();
-    final secret = await DeviceCredentialStore.getSessionSecret();
-    final token = await DeviceCredentialStore.getUserExternalToken();
-    if (id == null || secret == null || token == null) return null;
-    return DmApi._(id, secret, token);
+    final account = await PhoneAccountStore.current();
+    return account == null ? null : DmApi._(account);
   }
 
+  /// 读本地缓存：不联网、不续签，只确认仍是同一个账号
   Future<Map<String, dynamic>?> cached(String namespace, String path) async {
-    await _checkSession();
+    await _checkAccount();
     final key = MessageSync.keyFor(namespace, path);
     if (key == null) return null;
-    final data = (await MessageCache.open(accountToken)).read(key);
-    await _checkSession();
+    final data = (await MessageCache.open(accountKey)).read(key);
+    await _checkAccount();
     return data;
   }
 
   Future<Map<String, dynamic>> _load(String namespace, String path) async {
-    await _checkSession();
+    await _ensureSession();
     final result = await (await _sync()).load(namespace, path);
-    await _checkSession();
+    await _checkAccount();
     return result;
   }
 
   static Future<DmApi> open() async {
-    if (!await SessionService.instance.ensureSession()) {
-      if (ApiService.isNetworkError(ApiService.lastError)) {
-        final local = await openLocal();
-        if (local != null) return local;
-        throw DmException(ApiService.lastError!);
-      }
+    final initial = await PhoneAccountStore.current();
+    if (initial == null) {
       throw const DmException('请先登录，再打开消息', requiresLogin: true);
     }
-    final id = await DeviceCredentialStore.getSessionId();
-    final secret = await DeviceCredentialStore.getSessionSecret();
-    if (id == null || secret == null) {
-      throw const DmException('请先登录，再打开消息', requiresLogin: true);
+    final api = DmApi._(initial);
+    try {
+      await api._ensureSession();
+      return api;
+    } catch (_) {
+      api.close();
+      rethrow;
     }
-    final token = await DeviceCredentialStore.getUserExternalToken();
-    if (token == null) throw const DmException('请先登录', requiresLogin: true);
-    return DmApi._(id, secret, token);
   }
 
-  Future<void> _checkSession() async {
-    if (await DeviceCredentialStore.getSessionId() != sessionId ||
-        await DeviceCredentialStore.getSessionSecret() != sessionSecret ||
-        await DeviceCredentialStore.getUserExternalToken() != accountToken) {
+  Future<void> _checkAccount() async {
+    if ((await PhoneAccountStore.current())?.userId != _userId) {
       throw const DmException('登录状态已变化，请返回消息页重新进入');
     }
+  }
+
+  Future<PhoneAccount> _ensureSession() async {
+    await _checkAccount();
+    final account = await SessionService.instance.freshAccount(
+      expectedUserId: _userId,
+    );
+    await _checkAccount();
+    if (account != null) {
+      sessionId = account.sessionId;
+      sessionSecret = account.sessionSecret;
+      return account;
+    }
+    final access = await SessionService.instance.currentAccess();
+    if (access == AccountAccess.unavailable || access == AccountAccess.ready) {
+      throw const DmException('暂时无法验证登录，请稍后重试');
+    }
+    throw const DmException('登录已失效，请返回消息页重新登录', requiresLogin: true);
   }
 
   Future<Map<String, dynamic>> request(
@@ -87,7 +103,7 @@ class DmApi {
     if (path == 'conversations' || path == 'conversations/from-post') {
       try {
         final row = data['conversation'] as Map<String, dynamic>;
-        final cache = await MessageCache.open(accountToken);
+        final cache = await MessageCache.open(accountKey);
         await cache.serial('dm/conversations', () async {
           final saved = cache.read('dm/conversations');
           if (saved != null &&
@@ -136,13 +152,11 @@ class DmApi {
     String path, {
     Map<String, dynamic>? body,
   }) async {
-    await _checkSession();
-    final uri = Uri.parse(
-      'https://tree.leisure.xin/node/messages/$namespace/$path',
-    );
+    final account = await _ensureSession();
+    final uri = Uri.parse('$kApiOrigin/node/messages/$namespace/$path');
     final headers = {
-      'x-session-id': '$sessionId',
-      'x-session-secret': sessionSecret,
+      'x-session-id': '${account.sessionId}',
+      'x-session-secret': account.sessionSecret,
       'Content-Type': 'application/json',
     };
     try {
@@ -151,10 +165,10 @@ class DmApi {
                   ? _client.get(uri, headers: headers)
                   : _client.post(uri, headers: headers, body: jsonEncode(body)))
               .timeout(const Duration(seconds: 20));
-      await _checkSession();
+      await _checkAccount();
       if (response.statusCode == 401) {
-        SessionService.instance.invalidate();
-        await (await MessageCache.open(accountToken)).clear();
+        await SessionService.instance.invalidate(account);
+        await (await MessageCache.open(accountKey)).clear();
         throw const DmException('登录已失效，请返回消息页重新登录', requiresLogin: true);
       }
       if (response.statusCode == 404 &&
@@ -188,10 +202,10 @@ class DmApi {
   }
 
   Future<void> reconnectRealtime() async {
-    await _checkSession();
+    final account = await _ensureSession();
     RealtimeService.instance.connect(
-      sessionId: sessionId,
-      sessionSecret: sessionSecret,
+      sessionId: account.sessionId,
+      sessionSecret: account.sessionSecret,
     );
   }
 

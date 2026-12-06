@@ -2,17 +2,22 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'phone_account_store.dart';
+
 /// 设备与用户凭证安全存储
 ///
-/// 全部存入 Keystore (Android) / Keychain (iOS)，不写入普通 SharedPreferences、日志或分析平台：
-///   - device_id            服务端设备记录 ID
-///   - device_secret        服务端设备凭证（保密）
-///   - user_external_token  服务端用户凭证（保密）
-///   - session_id           当前会话 ID（保密）
-///   - session_secret       当前会话密钥（保密）
-///   - fingerprint_hash     服务端返回的设备环境哈希（诊断用）
+/// 全部存入 Keystore (Android) / Keychain (iOS)，不写入普通 SharedPreferences、日志或分析平台。
 ///
-/// 普通退出只清 session；绑定已 unbound 时清该账号令牌（保留 device 凭证）。
+/// 当前登录态由 [PhoneAccountStore]（短信认证 v2）按账号保存 Session 与续期令牌；
+/// [getSessionId] / [getSessionSecret] / [getAccountKey] 读的就是当前账号。
+///
+/// 下面这些是升级前保存的旧版凭据，只在认领原账号时作为凭据提交，不再用于请求：
+///   - device_id            旧版设备记录 ID
+///   - device_secret        旧版设备凭证（保密）
+///   - user_external_token  旧版用户令牌（保密）
+///   - session_id           旧版会话 ID（保密）
+///   - session_secret       旧版会话密钥（保密）
+///   - fingerprint_hash     服务端返回的设备环境哈希（诊断用）
 class DeviceCredentialStore {
   static const _storage = FlutterSecureStorage();
 
@@ -73,9 +78,25 @@ class DeviceCredentialStore {
     await _storage.write(key: _kUserExternalToken, value: token);
   }
 
-  // ── session ──
+  // ── session（当前账号，短信认证 v2）──
 
-  static Future<int?> getSessionId() async {
+  /// 当前账号的 Session ID；未登录返回 null
+  static Future<int?> getSessionId() async =>
+      (await PhoneAccountStore.current())?.sessionId;
+
+  /// 当前账号的 Session 密钥；未登录返回 null
+  static Future<String?> getSessionSecret() async =>
+      (await PhoneAccountStore.current())?.sessionSecret;
+
+  /// 当前账号的稳定标识（`user:<user_id>`），用于按账号隔离本地缓存
+  static Future<String?> getAccountKey() async {
+    final account = await PhoneAccountStore.current();
+    return account == null ? null : 'user:${account.userId}';
+  }
+
+  // ── 旧版 session（仅认领原账号时提交）──
+
+  static Future<int?> getLegacySessionId() async {
     final raw = await _storage.read(key: _kSessionId);
     if (raw == null) return null;
     return int.tryParse(raw);
@@ -85,7 +106,7 @@ class DeviceCredentialStore {
     await _storage.write(key: _kSessionId, value: id.toString());
   }
 
-  static Future<String?> getSessionSecret() async {
+  static Future<String?> getLegacySessionSecret() async {
     return _storage.read(key: _kSessionSecret);
   }
 
@@ -112,13 +133,9 @@ class DeviceCredentialStore {
     return id != null && secret != null;
   }
 
-  /// 本地是否已有完整用户凭证（设备 + 用户 + session）
-  static Future<bool> hasActiveSession() async {
-    final sid = await _storage.read(key: _kSessionId);
-    final ssec = await _storage.read(key: _kSessionSecret);
-    final user = await _storage.read(key: _kUserExternalToken);
-    return sid != null && ssec != null && user != null;
-  }
+  /// 本机当前账号是否已登录（有可用的 Session）
+  static Future<bool> hasActiveSession() async =>
+      await PhoneAccountStore.current() != null;
 
   // ── 本机已知账户令牌 ──
 
@@ -338,8 +355,21 @@ class DeviceCredentialStore {
     }
   }
 
+  /// 旧账号已被认领：清掉旧版会话与令牌，不再作为凭据提交。
+  /// 保留 device_id / device_secret（旧版设备记录）。
+  static Future<void> clearLegacyAccount() async {
+    await _storage.delete(key: _kUserExternalToken);
+    await _storage.delete(key: _kSessionId);
+    await _storage.delete(key: _kSessionSecret);
+    await _storage.delete(key: _kKnownUserTokens);
+    await _storage.delete(key: _kAccountSessions);
+    await _storage.delete(key: _kAccountSessionMeta);
+  }
+
   /// 调试用：清除全部凭证（模拟卸载重装）
   static Future<void> clearAll() async {
+    await PhoneAccountStore.clear();
+    await PhoneAccountStore.clearInstallationId();
     await _storage.delete(key: _kDeviceId);
     await _storage.delete(key: _kDeviceSecret);
     await _storage.delete(key: _kUserExternalToken);

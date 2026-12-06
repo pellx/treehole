@@ -57,9 +57,15 @@ class _CaptchaViewState extends State<CaptchaView> {
     controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.transparent)
+      // 关闭 WebView 自带的缩放（Android 双指缩放/缩放控件）
+      ..enableZoom(false)
+      // 关闭 WebView 自带的滚动条（Android）
+      ..setVerticalScrollBarEnabled(false)
+      ..setHorizontalScrollBarEnabled(false)
       ..addJavaScriptChannel('CaptchaChannel', onMessageReceived: _onMessage)
       ..setNavigationDelegate(NavigationDelegate(
         onPageFinished: (_) async {
+          await _lockViewport(controller);
           // 校验页面脚本可用：托管页被 CSP 拦截时内联脚本不执行、也无资源
           // 错误事件，须主动探测。不可用则回退内联 HTML（loadHtmlString
           // 非 HTTP 响应、不受 CSP 限制，内容与托管页一致）
@@ -104,6 +110,44 @@ class _CaptchaViewState extends State<CaptchaView> {
     }
     setState(() => _controller = controller);
   }
+
+  /// 固定视口：禁止双指缩放、页面拖动滚动与滚动条。
+  ///
+  /// 托管页与内联 HTML 都不改动，统一在页面加载完成后注入，因此两处
+  /// 行为一致。验证条自身由 JS 处理触摸事件，`touch-action: none` 只关掉
+  /// 浏览器默认的平移/缩放，不影响滑块拖动。
+  Future<void> _lockViewport(WebViewController controller) async {
+    try {
+      await controller.runJavaScript(_lockViewportScript);
+    } catch (e) {
+      debugPrint('[CaptchaView] lock viewport failed: $e');
+    }
+  }
+
+  static const String _lockViewportScript = '''
+(function () {
+  var head = document.head || document.documentElement;
+  var meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.setAttribute('name', 'viewport');
+    head.appendChild(meta);
+  }
+  meta.setAttribute('content', 'width=device-width, initial-scale=1, ' +
+    'maximum-scale=1, minimum-scale=1, user-scalable=no');
+  var style = document.createElement('style');
+  style.textContent =
+    'html, body { overflow: hidden !important; overscroll-behavior: none; ' +
+    'touch-action: none; }' +
+    '::-webkit-scrollbar { display: none; width: 0; height: 0; }';
+  head.appendChild(style);
+  // iOS(WKWebView) 的双指缩放手势事件
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (type) {
+    document.addEventListener(type, function (e) { e.preventDefault(); },
+      { passive: false });
+  });
+})();
+''';
 
   Future<void> _onMessage(JavaScriptMessage msg) async {
     final parsed = CaptchaPage.parse(msg.message);

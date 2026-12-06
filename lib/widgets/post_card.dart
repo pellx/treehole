@@ -10,7 +10,8 @@ import '../theme/app_colors.dart';
 import '../services/storage.dart';
 import '../services/timezone_service.dart';
 import '../services/api.dart';
-import '../services/device_credential_store.dart';
+import '../services/account_display.dart';
+import '../services/phone_account_store.dart';
 import '../services/session_service.dart';
 import '../services/dm_api.dart';
 import '../pages/account/register_page.dart';
@@ -18,6 +19,7 @@ import '../pages/messages/dm_chat_page.dart';
 import '../pages/settings/settings_navigation.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../widgets/app_toast.dart';
+import 'dm_account_view.dart';
 import 'image_overlay.dart';
 
 class PostCard extends StatefulWidget {
@@ -45,33 +47,37 @@ class _PostCardState extends State<PostCard> {
   Future<void> _messageAuthor() async {
     if (_openingDm) return;
     _openingDm = true;
+    final postId = widget.post.id;
     DmApi? api;
     try {
       try {
         api = await DmApi.open();
       } on DmException catch (error) {
         if (!error.requiresLogin || !mounted) rethrow;
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => const RegisterPage(startAtLogin: true),
-          ),
-        );
-        if (!mounted) return;
+        final signedIn = await Navigator.of(
+          context,
+        ).push<bool>(MaterialPageRoute(builder: (_) => const RegisterPage()));
+        if (!mounted || signedIn != true || widget.post.id != postId) return;
         api = await DmApi.open();
       }
-      final result = await api.request(
+      if (!mounted || widget.post.id != postId) return;
+      final chatApi = api;
+      final result = await chatApi.request(
         'conversations/from-post',
-        body: {'post_id': widget.post.id},
+        body: {'post_id': postId},
       );
-      if (!mounted) return;
+      if (!mounted || widget.post.id != postId) return;
       final conversation = result['conversation'] as Map<String, dynamic>;
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => DmChatPage(
-            api: api!,
-            conversationId: conversation['id'] as int,
-            peerId: conversation['peer_user_id'] as int,
-            userId: result['user_id'] as int,
+          builder: (_) => DmAccountView(
+            accountKey: chatApi.accountKey,
+            child: DmChatPage(
+              api: chatApi,
+              conversationId: conversation['id'] as int,
+              peerId: conversation['peer_user_id'] as int,
+              userId: result['user_id'] as int,
+            ),
           ),
         ),
       );
@@ -89,6 +95,9 @@ class _PostCardState extends State<PostCard> {
   int? _expandedAuthorId; // 当前展开的回复署名 ID
   OverlayEntry? _commentOverlay; // 评论输入浮层
   final _commentController = TextEditingController();
+  int? _commentOwnerId;
+  bool _openingComment = false;
+  static final Set<(int, int)> _submittingComments = {};
   final _commentFocusNode = FocusNode();
   bool _commentHasAuthor = false;
   bool _commentMultiLine = false; // 多行时去掉垂直 padding
@@ -109,6 +118,7 @@ class _PostCardState extends State<PostCard> {
   void initState() {
     super.initState();
     PostStorage.visibilityRevision.addListener(_visibilityChanged);
+    accountDisplayEpoch.addListener(_commentAccountChanged);
     widget.onNeedCommentRefresh?.call();
     _commentController.addListener(_onCommentTextChanged);
     _commentFocusNode.addListener(_onCommentFocusChanged);
@@ -118,6 +128,17 @@ class _PostCardState extends State<PostCard> {
     if (!mounted) return;
     if (PostStorage.isPostHidden(widget.post.id)) _dismissCommentOverlay();
     setState(() {});
+  }
+
+  Future<void> _commentAccountChanged() async {
+    final entry = _commentOverlay;
+    if (entry == null) return;
+    final account = await PhoneAccountStore.current();
+    if (mounted &&
+        identical(entry, _commentOverlay) &&
+        account?.userId != _commentOwnerId) {
+      _dismissCommentOverlay();
+    }
   }
 
   void _onCommentFocusChanged() {
@@ -136,8 +157,7 @@ class _PostCardState extends State<PostCard> {
       _commentHadText = hasText;
     }
 
-    // 保存草稿
-    PostStorage.saveCommentDraft(widget.post.id, _commentController.text);
+    _saveCommentDraft();
 
     if (text.isEmpty) {
       if (_commentMultiLine || needsRebuild) {
@@ -171,8 +191,17 @@ class _PostCardState extends State<PostCard> {
   }
 
   @override
+  void didUpdateWidget(covariant PostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id && _commentOverlay != null) {
+      _dismissCommentOverlay();
+    }
+  }
+
+  @override
   void dispose() {
     PostStorage.visibilityRevision.removeListener(_visibilityChanged);
+    accountDisplayEpoch.removeListener(_commentAccountChanged);
     _commentController.removeListener(_onCommentTextChanged);
     _commentFocusNode.removeListener(_onCommentFocusChanged);
     _commentOverlay?.remove();
@@ -767,56 +796,11 @@ class _PostCardState extends State<PostCard> {
                                     isDense: true,
                                   ),
                                   textInputAction: TextInputAction.send,
+                                  onEditingComplete:
+                                      _commentController.clearComposing,
                                   onSubmitted: (_) => _submitComment(),
                                 ),
                               ),
-                              if (!PostStorage.isRegistered())
-                                Positioned.fill(
-                                  child: GestureDetector(
-                                    onTap: () async {
-                                      final registered =
-                                          await Navigator.of(
-                                            context,
-                                          ).push<bool>(
-                                            bottomUpRoute<bool>(
-                                              const RegisterPage(),
-                                            ),
-                                          );
-                                      if (registered == true && mounted) {
-                                        setState(() {});
-                                      }
-                                    },
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        color: pc.commentInputFieldBg,
-                                        borderRadius: BorderRadius.circular(
-                                          AppDimens.commentInputRadius,
-                                        ),
-                                      ),
-                                      alignment: Alignment.centerLeft,
-                                      padding: _commentMultiLine
-                                          ? EdgeInsets.symmetric(
-                                              horizontal: AppDimens
-                                                  .commentInputPaddingH,
-                                            )
-                                          : EdgeInsets.fromLTRB(
-                                              AppDimens.commentInputPaddingH,
-                                              10,
-                                              AppDimens.commentInputPaddingH,
-                                              10,
-                                            ),
-                                      child: Text(
-                                        '目前未绑定账号，请注册',
-                                        style: TextStyle(
-                                          fontSize:
-                                              AppDimens.commentInputFontSize,
-                                          color: pc.commentDate,
-                                          height: 1.4,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
                             ],
                           ),
                         ),
@@ -836,11 +820,31 @@ class _PostCardState extends State<PostCard> {
     );
   }
 
+  void _saveCommentDraft() {
+    // 保存草稿
+    final owner = _commentOwnerId;
+    if (owner != null &&
+        (PostStorage.getCommentDraft(owner, widget.post.id) !=
+                _commentController.text ||
+            PostStorage.commentDraftHasAuthor(owner, widget.post.id) !=
+                _commentHasAuthor)) {
+      unawaited(
+        PostStorage.saveCommentDraft(
+          owner,
+          widget.post.id,
+          _commentController.text,
+          hasAuthor: _commentHasAuthor,
+        ),
+      );
+    }
+  }
+
   Widget _commentAuthorBtn(AppColors colors) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
         _commentHasAuthor = !_commentHasAuthor;
+        _saveCommentDraft();
         _commentAuthorTimer?.cancel();
         _commentAuthorHint = _commentHasAuthor ? '开启署名' : '关闭署名';
         _commentOverlay?.markNeedsBuild();
@@ -882,7 +886,9 @@ class _PostCardState extends State<PostCard> {
   }
 
   Widget _commentSendBtn(AppColors colors) {
-    final hasText = _commentController.text.trim().isNotEmpty;
+    final hasText =
+        !_submittingComments.contains((_commentOwnerId, widget.post.id)) &&
+        _commentController.text.trim().isNotEmpty;
     final pc = colors.postCard;
     return GestureDetector(
       onTap: hasText ? _submitComment : null,
@@ -914,35 +920,71 @@ class _PostCardState extends State<PostCard> {
   }
 
   Future<void> _submitComment() async {
+    final entry = _commentOverlay;
+    final owner = _commentOwnerId;
+    final draft = _commentController.text;
+    final content = draft.trim();
+    if (entry == null || owner == null || content.isEmpty) return;
+    final postId = widget.post.id;
+    final submission = (owner, postId);
+    if (!_submittingComments.add(submission)) return;
+    final anonymous = !_commentHasAuthor;
+    entry.markNeedsBuild();
     HapticFeedback.mediumImpact();
-    final content = _commentController.text.trim();
-    if (content.isEmpty) return;
-
-    // v2 回复：session 必带；署名作者由后端按 session 解析，body 不带 author / user_id
-    final sessionId = await DeviceCredentialStore.getSessionId();
-    final sessionSecret = await DeviceCredentialStore.getSessionSecret();
-    if (sessionId == null || sessionSecret == null || sessionSecret.isEmpty) {
-      if (!mounted) return;
-      showAppToast(context, message: '登录状态已失效，请重新登录');
-      return;
-    }
-    final result = await ApiService.createComment(
-      postId: widget.post.id,
-      content: content,
-      isAnonymous: !_commentHasAuthor,
-      sessionId: sessionId,
-      sessionSecret: sessionSecret,
-    );
-    if (!mounted) return;
-    if (result != null) {
-      _commentController.clear();
-      PostStorage.clearCommentDraft(widget.post.id);
-      PostStorage.saveComment(result);
+    try {
+      final account = await SessionService.instance.freshAccount(
+        expectedUserId: owner,
+      );
+      if (!mounted || !identical(entry, _commentOverlay)) return;
+      if (account == null) {
+        showAppToast(context, message: '登录已失效或账号已切换，请重新打开评论');
+        return;
+      }
+      if (_commentController.text != draft || _commentHasAuthor == anonymous) {
+        return;
+      }
+      await PostStorage.saveCommentDraft(
+        owner,
+        postId,
+        draft,
+        hasAuthor: !anonymous,
+      );
+      final result = await ApiService.createComment(
+        userId: owner,
+        postId: postId,
+        content: content,
+        isAnonymous: anonymous,
+        sessionId: account.sessionId,
+        sessionSecret: account.sessionSecret,
+        acknowledgeDraft: () async {
+          if (PostStorage.getCommentDraft(owner, postId) == draft &&
+              PostStorage.commentDraftHasAuthor(owner, postId) == !anonymous) {
+            await PostStorage.clearCommentDraft(owner, postId);
+          }
+        },
+      );
+      if (result == null) {
+        if (mounted && identical(entry, _commentOverlay)) {
+          showAppToast(context, message: ApiService.lastError ?? '评论发送失败');
+        }
+        return;
+      }
+      await PostStorage.saveComment(result);
+      if (!mounted || widget.post.id != postId) return;
+      if (identical(entry, _commentOverlay) &&
+          _commentController.text == draft &&
+          _commentHasAuthor == !anonymous) {
+        _dismissCommentOverlay();
+      }
       widget.onCommentCreated?.call(result);
-      _dismissCommentOverlay();
       widget.onNeedCommentRefresh?.call();
-    } else {
-      showAppToast(context, message: ApiService.lastError ?? '评论发送失败');
+    } catch (_) {
+      if (mounted && identical(entry, _commentOverlay)) {
+        showAppToast(context, message: '无法保存评论草稿，请重试');
+      }
+    } finally {
+      _submittingComments.remove(submission);
+      _commentOverlay?.markNeedsBuild();
     }
   }
 
@@ -1103,10 +1145,14 @@ class _PostCardState extends State<PostCard> {
         Positioned(
           right: AppDimens.commentIconHitRight,
           top: AppDimens.dotsHitTop,
-          child: _invisibleHitBox(
-            width: AppDimens.commentIconHitWidth,
-            height: AppDimens.commentIconHitHeight,
-            onTap: _onComment,
+          child: Semantics(
+            label: '写评论',
+            button: true,
+            child: _invisibleHitBox(
+              width: AppDimens.commentIconHitWidth,
+              height: AppDimens.commentIconHitHeight,
+              onTap: _onComment,
+            ),
           ),
         ),
         // 两点按钮
@@ -1222,17 +1268,14 @@ class _PostCardState extends State<PostCard> {
         if (ApiService.isNetworkError(ApiService.lastError)) {
           showAppToast(context, message: ApiService.lastError!);
         } else {
-          await Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const RegisterPage(startAtLogin: true),
-            ),
-          );
+          await Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const RegisterPage()));
         }
         return;
       }
-      final sid = await DeviceCredentialStore.getSessionId();
-      final secret = await DeviceCredentialStore.getSessionSecret();
-      if (!mounted || sid == null || secret == null) return;
+      final owner = await PhoneAccountStore.current();
+      if (!mounted || owner == null) return;
       final reason = await showDialog<String>(
         context: context,
         builder: (_) => const _ReportReasonDialog(),
@@ -1244,16 +1287,17 @@ class _PostCardState extends State<PostCard> {
         duration: const Duration(seconds: 35),
       );
       try {
-        if (sid != await DeviceCredentialStore.getSessionId() ||
-            secret != await DeviceCredentialStore.getSessionSecret()) {
-          throw Exception('登录状态已变化，请重新举报');
-        }
+        final account = await SessionService.instance.freshAccount(
+          expectedUserId: owner.userId,
+        );
+        if (!mounted) return;
+        if (account == null) throw Exception('登录状态已变化，请重新举报');
         final result = await ApiService.reportContent(
           type: type,
           id: id,
           reason: reason,
-          sessionId: sid,
-          sessionSecret: secret,
+          sessionId: account.sessionId,
+          sessionSecret: account.sessionSecret,
         );
         dismiss();
         if (mounted) {
@@ -1318,21 +1362,41 @@ class _PostCardState extends State<PostCard> {
     );
   }
 
-  void _onComment() {
+  Future<void> _onComment() async {
     HapticFeedback.lightImpact();
     if (_commentOverlay != null) {
       _dismissCommentOverlay();
       return;
     }
-    // 确保有有效 session
-    SessionService.instance.ensureSession();
-    final overlay = Overlay.of(context);
-    _commentOverlay = OverlayEntry(builder: (_) => _buildCommentOverlay());
-    overlay.insert(_commentOverlay!);
-    // 恢复草稿
-    final draft = PostStorage.getCommentDraft(widget.post.id);
-    if (draft != null && draft.isNotEmpty) {
-      _commentController.text = draft;
+    if (_openingComment) return;
+    _openingComment = true;
+    final postId = widget.post.id;
+    try {
+      var account = await PhoneAccountStore.current();
+      if (!mounted) return;
+      if (account == null) {
+        final signedIn = await Navigator.of(
+          context,
+        ).push<bool>(bottomUpRoute<bool>(const RegisterPage()));
+        if (!mounted || signedIn != true) return;
+        account = await PhoneAccountStore.current();
+      }
+      if (!mounted || account == null || widget.post.id != postId) return;
+      if (_submittingComments.contains((account.userId, postId))) {
+        showAppToast(context, message: '评论正在发送，请稍候');
+        return;
+      }
+      _commentOwnerId = account.userId;
+      _commentHasAuthor = PostStorage.commentDraftHasAuthor(
+        account.userId,
+        widget.post.id,
+      );
+      _commentOverlay = OverlayEntry(builder: (_) => _buildCommentOverlay());
+      Overlay.of(context).insert(_commentOverlay!);
+      _commentController.text =
+          PostStorage.getCommentDraft(account.userId, widget.post.id) ?? '';
+    } finally {
+      _openingComment = false;
     }
     _commentKeyboardVisible = false;
     _commentLastAlignedBottomInset = -1;
@@ -1422,6 +1486,8 @@ class _PostCardState extends State<PostCard> {
     _commentLastAlignedBottomInset = -1;
     _commentOverlay?.remove();
     _commentOverlay = null;
+    _commentOwnerId = null;
+    _commentController.clear();
     _commentFocusNode.unfocus();
     _commentHadText = false;
   }

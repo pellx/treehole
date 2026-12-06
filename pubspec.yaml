@@ -11,6 +11,9 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  # 随 App 签出的 SDK 快照，确保 CI 与本机构建使用同一份源码。
+  treehole_sdk:
+    path: third_party/treehole_sdk
   flutter_local_notifications: 19.5.0
   http: ^1.2.0
   flutter_svg: ^2.0.17

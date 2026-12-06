@@ -10,6 +10,7 @@ import '../../services/realtime_service.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/dm_account_view.dart';
 import '../../widgets/dm_conversation_tile.dart';
 import '../../widgets/message_inbox_shortcuts.dart';
 import '../../theme/app_dm_theme.dart';
@@ -113,6 +114,7 @@ class _MessagesPageState extends State<MessagesPage>
     setState(() {
       _busy = false;
       _initializing = true;
+      _openingSystemInbox = false;
       _items.clear();
       _userId = null;
       _next = null;
@@ -165,8 +167,13 @@ class _MessagesPageState extends State<MessagesPage>
       if (reset && (!silent || _api == null)) {
         _api?.close();
         _api = null;
+        _openingSystemInbox = false;
         final local = widget.api == null ? await DmApi.openLocal() : null;
-        final cachedAccount = local?.accountToken;
+        if (!mounted || generation != _generation) {
+          local?.close();
+          return;
+        }
+        final cachedAccount = local?.accountKey;
         if (local != null) {
           try {
             final cached = await local.cached('dm', 'conversations');
@@ -201,7 +208,7 @@ class _MessagesPageState extends State<MessagesPage>
           api.close();
           return;
         }
-        if (cachedAccount != api.accountToken) {
+        if (cachedAccount != api.accountKey) {
           setState(() {
             _items.clear();
             _userId = null;
@@ -221,9 +228,14 @@ class _MessagesPageState extends State<MessagesPage>
       final summary = await api.systemRequest('summary');
       if (!mounted || generation != _generation) return;
       setState(() {
-        _items.clear();
+        if (reset) _items.clear();
         _userId = data['user_id'] as int;
-        _items.addAll((data['items'] as List).cast<Map<String, dynamic>>());
+        final existingIds = _items.map((item) => item['id']).toSet();
+        _items.addAll(
+          (data['items'] as List).cast<Map<String, dynamic>>().where(
+            (item) => existingIds.add(item['id']),
+          ),
+        );
         _next = data['next_before_id'] as int?;
         _nextPinned = data['next_before_pinned'] as int? ?? 0;
         _systemCounts = summary['counts'] as Map<String, dynamic>;
@@ -266,9 +278,9 @@ class _MessagesPageState extends State<MessagesPage>
   }
 
   Future<void> _login() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const RegisterPage(startAtLogin: true)),
-    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const RegisterPage()));
     if (mounted) await _load(reset: true);
   }
 
@@ -283,14 +295,19 @@ class _MessagesPageState extends State<MessagesPage>
       if (mounted) setState(() {});
       return;
     }
-    if (_api == null || _userId == null) return;
+    final api = _api;
+    final userId = _userId;
+    if (api == null || userId == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => DmChatPage(
-          api: _api!,
-          conversationId: conversation['id'] as int,
-          peerId: conversation['peer_user_id'] as int,
-          userId: _userId!,
+        builder: (_) => DmAccountView(
+          accountKey: api.accountKey,
+          child: DmChatPage(
+            api: api,
+            conversationId: conversation['id'] as int,
+            peerId: conversation['peer_user_id'] as int,
+            userId: userId,
+          ),
         ),
       ),
     );
@@ -320,21 +337,24 @@ class _MessagesPageState extends State<MessagesPage>
         refreshOnOpen = true;
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || !identical(_api, api)) return;
       setState(() => _openingSystemInbox = false);
       showAppToast(context, message: error.toString());
       return;
     }
-    if (!mounted) return;
+    if (!mounted || !identical(_api, api)) return;
     setState(() => _openingSystemInbox = false);
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => SystemInboxPage(
-          api: api,
-          category: category,
-          title: title,
-          initialData: initialData,
-          refreshOnOpen: refreshOnOpen,
+        builder: (_) => DmAccountView(
+          accountKey: api.accountKey,
+          child: SystemInboxPage(
+            api: api,
+            category: category,
+            title: title,
+            initialData: initialData,
+            refreshOnOpen: refreshOnOpen,
+          ),
         ),
       ),
     );
@@ -349,26 +369,30 @@ class _MessagesPageState extends State<MessagesPage>
       }
       return;
     }
-    if (_busy || _api == null || _userId == null) return;
+    final api = _api;
+    final userId = _userId;
+    if (_busy || api == null || userId == null) return;
     final peer = await showDialog<int>(
       context: context,
-      builder: (_) => _PeerDialog(userId: _userId!),
+      builder: (_) => _PeerDialog(userId: userId),
     );
-    if (peer == null || !mounted) return;
+    if (peer == null || !mounted || _busy || !identical(_api, api)) return;
     setState(() => _busy = true);
     Map<String, dynamic>? conversation;
     try {
-      final result = await _api!.request(
+      final result = await api.request(
         'conversations',
         body: {'peer_user_id': peer},
       );
       conversation = result['conversation'] as Map<String, dynamic>;
     } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
+      if (mounted && identical(_api, api)) {
+        showAppToast(context, message: error.toString());
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && identical(_api, api)) setState(() => _busy = false);
     }
-    if (mounted && conversation != null) {
+    if (mounted && identical(_api, api) && conversation != null) {
       if (conversation['status'] == 'pending' &&
           conversation['is_requester'] == true) {
         showAppToast(context, message: '已发送私信请求，等待对方接受');
@@ -386,35 +410,34 @@ class _MessagesPageState extends State<MessagesPage>
         DmMockData.instance.reject(item['id'] as int);
       }
       if (!mounted) return;
-      showAppToast(
-        context,
-        message: accept ? '已接受私信请求' : '已拒绝私信请求',
-      );
+      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
       return;
     }
-    if (_busy || _api == null) return;
+    final api = _api;
+    if (_busy || api == null) return;
     setState(() => _busy = true);
     try {
-      final data = await _api!.request(
+      final data = await api.request(
         'conversations/${item['id']}/${accept ? 'accept' : 'reject'}',
         body: const {},
       );
-      if (!mounted) return;
+      if (!mounted || !identical(_api, api)) return;
       final conversation = data['conversation'];
       setState(() {
         if (conversation is Map<String, dynamic>) item.addAll(conversation);
       });
-      showAppToast(
-        context,
-        message: accept ? '已接受私信请求' : '已拒绝私信请求',
-      );
+      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
       unawaited(DmInbox.refresh());
     } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
+      if (mounted && identical(_api, api)) {
+        showAppToast(context, message: error.toString());
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && identical(_api, api)) setState(() => _busy = false);
     }
-    if (mounted && widget.active) await _load(reset: true, silent: true);
+    if (mounted && identical(_api, api) && widget.active) {
+      await _load(reset: true, silent: true);
+    }
   }
 
   Future<void> _clearUnread() async {
@@ -423,11 +446,12 @@ class _MessagesPageState extends State<MessagesPage>
       if (mounted) showAppToast(context, message: '已清理未读消息');
       return;
     }
-    if (_busy || _api == null || _userId == null) return;
+    final api = _api;
+    if (_busy || api == null || _userId == null) return;
     setState(() => _busy = true);
     try {
-      await _api!.request('read-all', body: {});
-      if (!mounted) return;
+      await api.request('read-all', body: {});
+      if (!mounted || !identical(_api, api)) return;
       setState(() {
         for (final item in _items) {
           item['unread_count'] = 0;
@@ -437,11 +461,15 @@ class _MessagesPageState extends State<MessagesPage>
       unawaited(DmInbox.refresh());
       showAppToast(context, message: '已清理未读消息');
     } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
+      if (mounted && identical(_api, api)) {
+        showAppToast(context, message: error.toString());
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && identical(_api, api)) setState(() => _busy = false);
     }
-    if (mounted && widget.active) await _load(reset: true, silent: true);
+    if (mounted && identical(_api, api) && widget.active) {
+      await _load(reset: true, silent: true);
+    }
   }
 
   void _showActions() {
@@ -481,7 +509,11 @@ class _MessagesPageState extends State<MessagesPage>
     final showMock = _mock;
     final visibleItems = showMock ? DmMockData.instance.conversations : _items;
     final systemCounts = showMock
-        ? const <String, dynamic>{'reply': 3, 'announcement': 2, 'moderation': 1}
+        ? const <String, dynamic>{
+            'reply': 3,
+            'announcement': 2,
+            'moderation': 1,
+          }
         : _systemCounts;
     final selfUserId = showMock ? DmMockData.selfUserId : _userId;
     return AppScaffold(

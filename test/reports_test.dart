@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +10,8 @@ import 'package:http/testing.dart';
 import 'package:treehole/models/post.dart';
 import 'package:treehole/models/comment.dart';
 import 'package:treehole/services/api.dart';
+import 'package:treehole/services/account_display.dart';
+import 'package:treehole/services/session_service.dart';
 import 'package:treehole/services/storage.dart';
 import 'package:treehole/theme/app_colors.dart';
 import 'package:treehole/widgets/post_card.dart';
@@ -198,4 +201,118 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 3));
   });
+
+  testWidgets(
+    'comment submit stays with its draft owner across an account switch',
+    (tester) async {
+      SessionService.debugSkipRealtime = true;
+      final now = DateTime.now();
+      final accounts = jsonEncode({
+        for (final id in [1, 2])
+          '$id': {
+            'user_id': id,
+            'session_id': id * 100,
+            'session_secret': 'access-$id',
+            'refresh_token': 'refresh-$id',
+            'expires_at': now
+                .add(const Duration(minutes: 30))
+                .toIso8601String(),
+            'last_used_at': now.toIso8601String(),
+          },
+      });
+      void select(int id) => FlutterSecureStorage.setMockInitialValues({
+        'phone_accounts': accounts,
+        'current_user_id': '$id',
+      });
+      select(1);
+      await tester.runAsync(() async {
+        await PostStorage.saveCommentDraft(1, 400, 'draft 1', hasAuthor: true);
+        await PostStorage.saveCommentDraft(2, 400, 'draft 2');
+      });
+      late Completer<http.Response> response;
+      var requests = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [AppColors.light]),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: PostCard(post: const Post(id: 400, title: 'draft post')),
+            ),
+          ),
+        ),
+      );
+      final write = find.bySemanticsLabel('写评论');
+      await tester.tap(write);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'draft 1',
+      );
+      final author = find
+          .ancestor(
+            of: find.byIcon(Icons.person),
+            matching: find.byType(GestureDetector),
+          )
+          .first;
+      await tester.runAsync(() async {
+        tester.widget<GestureDetector>(author).onTap!();
+        await Hive.box('comments').flush();
+      });
+      expect(PostStorage.commentDraftHasAuthor(1, 400), isFalse);
+      select(2);
+      notifyAccountDisplayChanged();
+      await tester.pumpAndSettle();
+      select(1);
+      notifyAccountDisplayChanged();
+      await tester.pumpAndSettle();
+      await tester.tap(write);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.person_outline), findsWidgets);
+      await tester.runAsync(() async {
+        final requestStarted = Completer<void>();
+        response = Completer<http.Response>();
+        ApiService.debugHttpClient = MockClient((request) {
+          requests++;
+          final body = jsonDecode(request.body);
+          expect(body['session_id'], 100);
+          expect(body['is_anonymous'], isTrue);
+          if (!requestStarted.isCompleted) requestStarted.complete();
+          return response.future;
+        });
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await requestStarted.future.timeout(const Duration(seconds: 5));
+      });
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      tester.widget<TextField>(find.byType(TextField)).focusNode!.unfocus();
+      await tester.pumpAndSettle();
+      await tester.tap(write);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      select(2);
+      notifyAccountDisplayChanged();
+      await tester.pumpAndSettle();
+      await tester.tap(write);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'draft 2',
+      );
+      await tester.runAsync(() async {
+        response.complete(
+          http.Response('{"message":"temporarily unavailable"}', 503),
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'draft 2',
+      );
+      expect(PostStorage.getCommentDraft(1, 400), 'draft 1');
+      expect(PostStorage.getCommentDraft(2, 400), 'draft 2');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
 }

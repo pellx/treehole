@@ -5,6 +5,7 @@ import '../../services/dm_inbox.dart';
 import '../../services/realtime_service.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_toast.dart';
+import '../../widgets/dm_account_view.dart';
 
 class SystemInboxPage extends StatefulWidget {
   final DmApi api;
@@ -103,8 +104,13 @@ class _SystemInboxPageState extends State<SystemInboxPage>
       );
       if (!mounted) return;
       setState(() {
-        _items.clear();
-        _items.addAll((data['items'] as List).cast<Map<String, dynamic>>());
+        if (reset) _items.clear();
+        final knownIds = _items.map((item) => item['id']).toSet();
+        _items.addAll(
+          (data['items'] as List).cast<Map<String, dynamic>>().where(
+            (item) => knownIds.add(item['id']),
+          ),
+        );
         _next = data['next_before_id'] as int?;
       });
     } catch (error) {
@@ -132,10 +138,13 @@ class _SystemInboxPageState extends State<SystemInboxPage>
   Future<void> _open(Map<String, dynamic> item) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => _SystemMessageDetail(
-          api: widget.api,
-          item: item,
-          category: widget.category,
+        builder: (_) => DmAccountView(
+          accountKey: widget.api.accountKey,
+          child: _SystemMessageDetail(
+            api: widget.api,
+            item: item,
+            category: widget.category,
+          ),
         ),
       ),
     );

@@ -112,18 +112,39 @@ class PostStorage {
 
   // ---- 发帖页本地暂存草稿 ----
 
-  static Map? getPostDraft() {
-    final raw = _draftBox.get('draft');
+  // Old drafts without an owner are deliberately not loaded into any account.
+  static Map? getPostDraft(int userId) {
+    final raw = _draftBox.get('draft:$userId');
     return raw is Map ? Map<String, dynamic>.from(raw) : null;
   }
 
-  static Future<void> savePostDraft(Map<String, dynamic> draft) {
-    return _draftBox.put('draft', draft);
+  static Future<void> savePostDraft(int userId, Map<String, dynamic> draft) =>
+      _draftBox.put('draft:$userId', draft);
+
+  static final Map<String, Future<String>> _pendingPublicationWrites = {};
+
+  static Future<String> savePublicationAttempt(String key, String id) {
+    if (!_ready) return Future.value(id);
+    return _pendingPublicationWrites.putIfAbsent(key, () async {
+      try {
+        final stored = _draftBox.get('publish:$key') as String?;
+        if (stored == null) await _draftBox.put('publish:$key', id);
+        await _draftBox.flush();
+        return stored ?? id;
+      } finally {
+        _pendingPublicationWrites.remove(key);
+      }
+    });
   }
 
-  static Future<void> clearPostDraft() {
-    return _draftBox.delete('draft');
+  static Future<void> clearPublicationAttempt(String key, String id) async {
+    if (_ready && _draftBox.get('publish:$key') == id) {
+      await _draftBox.delete('publish:$key');
+    }
   }
+
+  static Future<void> clearPostDraft(int userId) =>
+      _draftBox.delete('draft:$userId');
 
   // ---- 账号 ----
   // 设备凭证、用户凭证、会话凭证已迁移到 DeviceCredentialStore (安全存储)
@@ -398,21 +419,30 @@ class PostStorage {
 
   // ---- 评论草稿 ----
 
-  static String? getCommentDraft(int postId) {
-    return _commentBox.get('draft_$postId') as String?;
+  static String? getCommentDraft(int userId, int postId) {
+    final raw = _commentBox.get('draft:$userId:$postId');
+    return raw is Map ? raw['text'] as String? : raw as String?;
   }
 
-  static Future<void> saveCommentDraft(int postId, String text) async {
-    if (text.isEmpty) {
-      await _commentBox.delete('draft_$postId');
-    } else {
-      await _commentBox.put('draft_$postId', text);
-    }
+  static bool commentDraftHasAuthor(int userId, int postId) {
+    final raw = _commentBox.get('draft:$userId:$postId');
+    return raw is Map && raw['has_author'] == true;
   }
 
-  static Future<void> clearCommentDraft(int postId) async {
-    await _commentBox.delete('draft_$postId');
-  }
+  static Future<void> saveCommentDraft(
+    int userId,
+    int postId,
+    String text, {
+    bool hasAuthor = false,
+  }) => text.isEmpty
+      ? clearCommentDraft(userId, postId)
+      : _commentBox.put('draft:$userId:$postId', {
+          'text': text,
+          'has_author': hasAuthor,
+        });
+
+  static Future<void> clearCommentDraft(int userId, int postId) =>
+      _commentBox.delete('draft:$userId:$postId');
 
   // ---- 搜索历史 ----
 

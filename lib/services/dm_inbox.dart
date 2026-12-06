@@ -8,14 +8,27 @@ class DmInbox {
   static int? visibleConversationId;
   static bool _busy = false;
   static bool _pending = false;
+  static String? _owner;
 
   /// 清空角标（退出登录或被踢下线），不触发网络请求。
   static void reset() {
+    _owner = null;
     unread.value = 0;
     hasUnread.value = false;
   }
 
   static Future<void> refresh() async {
+    final String? accountKey;
+    try {
+      accountKey = await DeviceCredentialStore.getAccountKey();
+    } catch (_) {
+      return;
+    }
+    if (_owner != accountKey || accountKey == null) {
+      reset();
+      _owner = accountKey;
+    }
+    if (accountKey == null) return;
     if (_busy) {
       _pending = true;
       return;
@@ -23,15 +36,11 @@ class DmInbox {
     _busy = true;
     DmApi? api;
     try {
-      final sid = await DeviceCredentialStore.getSessionId();
-      if (sid == null) {
-        unread.value = 0;
-        hasUnread.value = false;
-        return;
-      }
       api = await DmApi.open();
+      if (api.accountKey != accountKey) return;
       final data = await api.request('unread');
-      if (await DeviceCredentialStore.getSessionId() == api.sessionId) {
+      if (await DeviceCredentialStore.getAccountKey() == accountKey &&
+          _owner == accountKey) {
         unread.value = data['unread_count'] as int;
         hasUnread.value =
             (data['total_unread_count'] as int? ?? unread.value) > 0;

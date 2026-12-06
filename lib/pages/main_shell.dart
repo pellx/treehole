@@ -91,12 +91,13 @@ class _MainShellState extends State<MainShell> {
     // 网络抖动导致短暂断线时保留已确认的未读数，恢复连接后由 refresh 校正，
     // 否则用户会看到角标和通知凭空消失。
     unawaited(
-      DeviceCredentialStore.getSessionId().then((id) {
-        if (id != null) return;
-        DmInbox.unread.value = 0;
-        DmInbox.hasUnread.value = false;
-        unawaited(DmNotifications.clear());
-      }).catchError((_) {}),
+      DeviceCredentialStore.getSessionId()
+          .then((id) {
+            if (id != null) return;
+            DmInbox.reset();
+            unawaited(DmNotifications.clear());
+          })
+          .catchError((_) {}),
     );
   }
 
@@ -104,14 +105,16 @@ class _MainShellState extends State<MainShell> {
   /// 避免 MainShell 一直显示上一个账号的未读数。
   void _accountChanged() {
     unawaited(
-      DeviceCredentialStore.getSessionId().then((id) async {
-        if (id == null) {
-          DmInbox.reset();
-          await DmNotifications.clear();
-        } else {
-          await DmInbox.refresh();
-        }
-      }).catchError((_) {}),
+      DeviceCredentialStore.getSessionId()
+          .then((id) async {
+            if (id == null) {
+              DmInbox.reset();
+              await DmNotifications.clear();
+            } else {
+              await DmInbox.refresh();
+            }
+          })
+          .catchError((_) {}),
     );
   }
 

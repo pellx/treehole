@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
@@ -13,7 +14,7 @@ import '../../widgets/image_overlay.dart';
 import '../../widgets/live_pop_scope.dart';
 import '../../models/upload_result.dart';
 import '../../services/api.dart';
-import '../../services/device_credential_store.dart';
+import '../../services/phone_account_store.dart';
 import '../../services/session_service.dart';
 import '../../services/storage.dart';
 import '../../theme/app_colors.dart';
@@ -34,11 +35,16 @@ class _PickedFile {
   final String name;
   final int bytes;
 
-  const _PickedFile({
-    required this.path,
-    required this.name,
-    required this.bytes,
-  });
+  UploadResult? upload;
+
+  _PickedFile({required this.path, required this.name, required this.bytes});
+
+  Map<String, dynamic> toDraft() => {
+    'path': path,
+    'name': name,
+    'bytes': bytes,
+    'upload': upload?.toJson(),
+  };
 }
 
 class _PostCreatePageState extends State<PostCreatePage>
@@ -51,16 +57,15 @@ class _PostCreatePageState extends State<PostCreatePage>
   final List<_PickedFile> _images = [];
   List<GlobalKey> _previewKeys = [];
   _PickedFile? _attachment;
-  final List<UploadResult> _uploadedImages = [];
-  UploadResult? _uploadedAttachment;
 
   bool _titleState = false;
-  bool _fileState = true;
   bool _uploading = false;
   bool _submitting = false;
   String? _errorMessage;
   Color? _errorColor;
   bool _hasAuthor = false;
+  int? _draftOwner;
+  late Future<void> _bindDraft;
 
   bool _titleFocused = false;
   bool _contentFocused = false;
@@ -71,15 +76,19 @@ class _PostCreatePageState extends State<PostCreatePage>
   Rect? _contentStartRect;
 
   List<UploadResult> get _uploaded => [
-    ..._uploadedImages,
-    if (_uploadedAttachment != null) _uploadedAttachment!,
+    for (final file in _images)
+      if (file.upload case final upload?) upload,
+    if (_attachment?.upload case final upload?) upload,
   ];
+
+  bool get _filesReady =>
+      _images.every((image) => image.upload != null) &&
+      (_attachment == null || _attachment!.upload != null);
 
   @override
   void initState() {
     super.initState();
-    SessionService.instance.ensureSession();
-    _restoreDraftFromStorage();
+    _bindDraft = _bindDraftToAccount();
     _contentExpandCtrl =
         AnimationController(
           vsync: this,
@@ -102,6 +111,22 @@ class _PostCreatePageState extends State<PostCreatePage>
     _contentFocus.addListener(
       () => setState(() => _contentFocused = _contentFocus.hasFocus),
     );
+  }
+
+  Future<void> _bindDraftToAccount() async {
+    final account = await PhoneAccountStore.current();
+    if (!mounted || account == null || _draftOwner != null) return;
+    _draftOwner = account.userId;
+    if (!_hasDraftContent) {
+      setState(() => _restoreDraftFromStorage(account.userId));
+    }
+  }
+
+  Future<UploadResult?> _uploadDraftFile(PostUploadType type, File file) async {
+    await _bindDraft;
+    final owner = _draftOwner;
+    if (!mounted || owner == null) return null;
+    return ApiService.uploadFile(type, file, expectedUserId: owner);
   }
 
   Timer? _errorTimer;
@@ -175,7 +200,13 @@ class _PostCreatePageState extends State<PostCreatePage>
       withData: false,
       allowMultiple: true,
     );
-    if (result == null || result.files.isEmpty) return;
+    if (!mounted ||
+        _submitting ||
+        _uploading ||
+        result == null ||
+        result.files.isEmpty) {
+      return;
+    }
 
     final pickedImages = <_PickedFile>[];
     _PickedFile? pickedAttachment;
@@ -249,89 +280,55 @@ class _PostCreatePageState extends State<PostCreatePage>
 
     setState(() {
       _images.addAll(pickedImages);
-      if (pickedAttachment != null) {
-        _attachment = pickedAttachment;
-        _uploadedAttachment = null;
-      }
-      _fileState = false;
+      if (pickedAttachment != null) _attachment = pickedAttachment;
+    });
+    await _uploadFiles(pickedImages, pickedAttachment);
+  }
+
+  Future<void> _uploadFiles(
+    List<_PickedFile> images,
+    _PickedFile? attachment,
+  ) async {
+    setState(() {
       _uploading = true;
       _errorMessage = null;
     });
-
-    // 上传不带 session / user_id（后端 DTO 禁止）；归属在发帖 v2 时由 session 落库
-    // 并行上传。targets 与 futures 一一对应，用于完成回调中判断该文件
-    // 是否仍被保留（上传期间用户可能已点叉删除，避免删除的结果“复活”）
-    final targets = <_PickedFile>[];
-    final futures = <Future<UploadResult?>>[];
-    for (final img in pickedImages) {
-      targets.add(img);
-      futures.add(ApiService.uploadFile(PostUploadType.image, File(img.path)));
-    }
-    if (pickedAttachment != null) {
-      targets.add(pickedAttachment);
-      futures.add(
-        ApiService.uploadFile(
-          PostUploadType.attachment,
-          File(pickedAttachment.path),
-        ),
-      );
-    }
-
-    final results = await Future.wait(futures);
-    if (!mounted) return;
-
-    final failed = results.any((e) => e == null);
-    if (failed) {
-      setState(() {
-        _fileState = false;
-        _uploading = false;
-      });
-      _setError(getModerationMessage(ApiService.lastError ?? '上传失败，请重试'));
-      return;
-    }
-
-    setState(() {
-      for (var i = 0; i < results.length; i++) {
-        final r = results[i];
-        if (r == null) continue;
-        final target = targets[i];
-        if (r.type == PostUploadType.image) {
-          // 上传期间已被用户删除的图片不再登记（identity 比较，同名图不误删）
-          if (_images.any((e) => identical(e, target))) {
-            _uploadedImages.add(r);
-          }
-        } else if (identical(_attachment, target)) {
-          _uploadedAttachment = r;
-        }
+    try {
+      await Future.wait([
+        for (final image in images)
+          _uploadDraftFile(
+            PostUploadType.image,
+            File(image.path),
+          ).then((result) => image.upload = result),
+        if (attachment != null)
+          _uploadDraftFile(
+            PostUploadType.attachment,
+            File(attachment.path),
+          ).then((result) => attachment.upload = result),
+      ]);
+      if (mounted && !_filesReady) {
+        _setError(getModerationMessage(ApiService.lastError ?? '上传失败，请重试'));
       }
-      _fileState = true;
-      _uploading = false;
-    });
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
   }
 
   void _removeImage(int index) {
     HapticFeedback.lightImpact();
     setState(() {
-      final removed = _images.removeAt(index);
-      _uploadedImages.removeWhere((r) => r.original == removed.name);
+      _images.removeAt(index);
       if (_previewKeys.length == _images.length + 1) {
         _previewKeys.removeAt(index);
       } else {
         _previewKeys = List.generate(_images.length, (_) => GlobalKey());
-      }
-      if (_images.isEmpty && _attachment == null) {
-        _fileState = true;
       }
     });
   }
 
   void _removeAttachment() {
     HapticFeedback.lightImpact();
-    setState(() {
-      _attachment = null;
-      _uploadedAttachment = null;
-      if (_images.isEmpty) _fileState = true;
-    });
+    setState(() => _attachment = null);
   }
 
   void _clearAll() {
@@ -339,10 +336,7 @@ class _PostCreatePageState extends State<PostCreatePage>
     setState(() {
       _images.clear();
       _attachment = null;
-      _uploadedImages.clear();
-      _uploadedAttachment = null;
       _previewKeys = [];
-      _fileState = true;
       _errorMessage = null;
     });
   }
@@ -376,26 +370,10 @@ class _PostCreatePageState extends State<PostCreatePage>
   }
 
   Future<void> _submit() async {
+    if (_submitting || _exitPromptShowing || !_filesReady || _uploading) return;
     final title = _titleController.text.trim();
     if (title.isEmpty) {
       _setError('标题不能为空');
-      return;
-    }
-    if (!_titleState || !_fileState || _uploading || _submitting) return;
-
-    setState(() {
-      _submitting = true;
-      _errorMessage = null;
-    });
-
-    // v2 发帖：session 必带；署名作者由后端按 session 解析，body 不带 author / user_id
-    final sessionId = await DeviceCredentialStore.getSessionId();
-    final sessionSecret = await DeviceCredentialStore.getSessionSecret();
-    if (sessionId == null ||
-        sessionSecret == null ||
-        sessionSecret.isEmpty) {
-      setState(() => _submitting = false);
-      _setError('登录状态已失效，请重新登录');
       return;
     }
     final draft = PostDraft(
@@ -404,23 +382,57 @@ class _PostCreatePageState extends State<PostCreatePage>
       isAnonymous: !_hasAuthor,
       uploaded: _uploaded,
     );
+    final draftSnapshot = _draftToMap();
+    final draftJson = jsonEncode(draftSnapshot);
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _submitting = true;
+      _errorMessage = null;
+    });
 
-    final post = await ApiService.createPost(
-      draft,
-      sessionId: sessionId,
-      sessionSecret: sessionSecret,
-    );
-    if (!mounted) return;
-
-    setState(() => _submitting = false);
-    if (post == null) {
-      _setError(getModerationMessage(ApiService.lastError ?? '发布失败'));
-      return;
+    final route = ModalRoute.of(context);
+    try {
+      await _bindDraft;
+      final owner = _draftOwner;
+      final account = owner == null
+          ? null
+          : await SessionService.instance.freshAccount(expectedUserId: owner);
+      if (!mounted) return;
+      if (account == null || owner == null) {
+        _setError('登录已失效或账号已切换，请重新打开编辑器');
+        return;
+      }
+      await PostStorage.savePostDraft(owner, draftSnapshot);
+      final post = await ApiService.createPost(
+        draft,
+        userId: owner,
+        sessionId: account.sessionId,
+        sessionSecret: account.sessionSecret,
+        acknowledgeDraft: () async {
+          if (jsonEncode(PostStorage.getPostDraft(owner)) == draftJson) {
+            await PostStorage.clearPostDraft(owner);
+          }
+        },
+      );
+      if (!mounted) return;
+      if (post == null) {
+        _setError(getModerationMessage(ApiService.lastError ?? '发布失败'));
+        return;
+      }
+      HapticFeedback.mediumImpact();
+      if (route != null && route.isActive) {
+        final navigator = Navigator.of(context);
+        if (route.isCurrent) {
+          navigator.pop(true);
+        } else {
+          navigator.removeRoute(route, true);
+        }
+      }
+    } catch (_) {
+      if (mounted) _setError('无法保存发布草稿，请重试');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
-    HapticFeedback.mediumImpact();
-    await PostStorage.clearPostDraft();
-    if (!mounted) return;
-    Navigator.pop(context, true);
   }
 
   void _openContentEditor() {
@@ -454,51 +466,54 @@ class _PostCreatePageState extends State<PostCreatePage>
     'title': _titleController.text,
     'content': _contentController.text,
     'has_author': _hasAuthor,
-    'images': _images
-        .map((e) => {'path': e.path, 'name': e.name, 'bytes': e.bytes})
-        .toList(),
-    'attachment': _attachment == null
-        ? null
-        : {
-            'path': _attachment!.path,
-            'name': _attachment!.name,
-            'bytes': _attachment!.bytes,
-          },
-    // 发布时用的是上传结果而非本地文件，必须一并暂存
-    'uploaded_images': _uploadedImages.map((e) => e.toJson()).toList(),
-    'uploaded_attachment': _uploadedAttachment?.toJson(),
+    'images': _images.map((file) => file.toDraft()).toList(),
+    'attachment': _attachment?.toDraft(),
   };
 
-  void _restoreDraftFromStorage() {
-    final draft = PostStorage.getPostDraft();
+  void _restoreDraftFromStorage(int userId) {
+    final draft = PostStorage.getPostDraft(userId);
     if (draft == null) return;
     final title = (draft['title'] ?? '') as String;
     final content = (draft['content'] ?? '') as String;
+    final uploadedImages = (draft['uploaded_images'] as List? ?? const [])
+        .map(
+          (raw) => UploadResult.fromJson(Map<String, dynamic>.from(raw as Map)),
+        )
+        .toList();
+    final rawImages = (draft['images'] as List? ?? const []).cast<Map>();
     final images = <_PickedFile>[];
-    for (final raw in (draft['images'] as List? ?? const [])) {
-      final map = Map<String, dynamic>.from(raw as Map);
-      if (File(map['path'] as String).existsSync()) {
-        images.add(
-          _PickedFile(
-            path: map['path'] as String,
-            name: map['name'] as String,
-            bytes: (map['bytes'] ?? 0) as int,
-          ),
+    final hasOrderedUploads =
+        uploadedImages.length == rawImages.length &&
+        rawImages.asMap().entries.every(
+          (entry) => uploadedImages[entry.key].original == entry.value['name'],
         );
-      }
+    for (final entry in rawImages.asMap().entries) {
+      final raw = entry.value;
+      // Old drafts stored results separately, in the file order for a full batch.
+      final legacyMatches = uploadedImages.where(
+        (upload) => upload.original == raw['name'],
+      );
+      final legacyUpload = hasOrderedUploads
+          ? uploadedImages[entry.key]
+          : legacyMatches.length == 1 &&
+                rawImages
+                        .where((image) => image['name'] == raw['name'])
+                        .length ==
+                    1
+          ? legacyMatches.single
+          : null;
+      images.add(_restorePickedFile(raw, legacyUpload?.toJson()));
     }
     final attRaw = draft['attachment'] as Map?;
-    _PickedFile? attachment;
-    if (attRaw != null) {
-      final map = Map<String, dynamic>.from(attRaw);
-      if (File(map['path'] as String).existsSync()) {
-        attachment = _PickedFile(
-          path: map['path'] as String,
-          name: map['name'] as String,
-          bytes: (map['bytes'] ?? 0) as int,
-        );
-      }
-    }
+    final legacyAttachment = draft['uploaded_attachment'] as Map?;
+    final attachment = attRaw == null
+        ? null
+        : _restorePickedFile(
+            attRaw,
+            legacyAttachment?['original'] == attRaw['name']
+                ? legacyAttachment
+                : null,
+          );
     if (title.isEmpty &&
         content.isEmpty &&
         images.isEmpty &&
@@ -512,89 +527,35 @@ class _PostCreatePageState extends State<PostCreatePage>
     _previewKeys = List.generate(_images.length, (_) => GlobalKey());
     _attachment = attachment;
 
-    // 恢复已上传结果：按文件名与本地文件配对，避免发布时丢图
-    final uploadedByName = <String, UploadResult>{};
-    for (final raw in (draft['uploaded_images'] as List? ?? const [])) {
-      final result = UploadResult.fromJson(
-        Map<String, dynamic>.from(raw as Map),
-      );
-      uploadedByName[result.original] = result;
-    }
-    for (final img in images) {
-      final result = uploadedByName[img.name];
-      if (result != null) _uploadedImages.add(result);
-    }
-    final attUpRaw = draft['uploaded_attachment'] as Map?;
-    if (attUpRaw != null && attachment != null) {
-      final result = UploadResult.fromJson(Map<String, dynamic>.from(attUpRaw));
-      if (result.original == attachment.name) _uploadedAttachment = result;
-    }
-
-    // 配不上的（如旧版本草稿没存上传结果）→ 进入页面后自动补传
-    final orphanImages = images
-        .where((img) => !_uploadedImages.any((r) => r.original == img.name))
-        .toList();
-    final orphanAttachment = attachment != null && _uploadedAttachment == null
-        ? attachment
-        : null;
-    if (orphanImages.isNotEmpty || orphanAttachment != null) {
+    if (!_filesReady) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _reuploadRestored(orphanImages, orphanAttachment);
+        if (!mounted || _uploading || _filesReady) return;
+        _uploadFiles(
+          _images.where((image) => image.upload == null).toList(),
+          _attachment?.upload == null ? _attachment : null,
+        );
       });
     }
   }
 
-  /// 补传恢复草稿时缺失上传结果的文件（复用选图后的上传状态展示）
-  Future<void> _reuploadRestored(
-    List<_PickedFile> images,
-    _PickedFile? attachment,
-  ) async {
-    setState(() {
-      _fileState = false;
-      _uploading = true;
-      _errorMessage = null;
-    });
-    // targets 与 futures 一一对应；补传期间用户也可能删除文件，完成时按
-    // identity 校验该文件是否仍被保留，避免已删除的上传结果“复活”
-    final targets = <_PickedFile>[...images, if (attachment != null) attachment];
-    final futures = <Future<UploadResult?>>[
-      for (final img in images)
-        ApiService.uploadFile(PostUploadType.image, File(img.path)),
-      if (attachment != null)
-        ApiService.uploadFile(
-          PostUploadType.attachment,
-          File(attachment.path),
-        ),
-    ];
-    final results = await Future.wait(futures);
-    if (!mounted) return;
-    final failed = results.any((e) => e == null);
-    if (failed) {
-      setState(() => _uploading = false);
-      _setError(getModerationMessage(ApiService.lastError ?? '上传失败，请重试'));
-      return;
+  _PickedFile _restorePickedFile(Map raw, Map? legacyUpload) {
+    final upload =
+        (raw.containsKey('upload') ? raw['upload'] : legacyUpload) as Map?;
+    final file = _PickedFile(
+      path: raw['path'] as String,
+      name: raw['name'] as String,
+      bytes: (raw['bytes'] ?? 0) as int,
+    );
+    if (upload != null) {
+      file.upload = UploadResult.fromJson(Map<String, dynamic>.from(upload));
     }
-    setState(() {
-      _uploading = false;
-      for (var i = 0; i < results.length; i++) {
-        final r = results[i];
-        if (r == null) continue;
-        final target = targets[i];
-        if (r.type == PostUploadType.image) {
-          if (_images.any((e) => identical(e, target))) {
-            _uploadedImages.add(r);
-          }
-        } else if (identical(_attachment, target)) {
-          _uploadedAttachment = r;
-        }
-      }
-      _fileState = true;
-    });
+    return file;
   }
 
   /// 退出意图统一入口：返回手势、返回键、顶栏关闭按钮都走这里。
   /// 预览打开 → 先关预览；编辑器展开 → 先收起；有未提交内容 → 询问暂存。
   Future<void> _handleExitIntent() async {
+    if (_submitting || _exitPromptShowing) return;
     if (ImageOverlay.currentEntry != null) {
       ImageOverlay.closeCurrent();
       return;
@@ -603,33 +564,43 @@ class _PostCreatePageState extends State<PostCreatePage>
       _closeContentEditor();
       return;
     }
-    if (_exitPromptShowing) return;
     if (!_hasDraftContent) {
       Navigator.pop(context);
       return;
     }
     _exitPromptShowing = true;
-    final save = await showAppConfirmDialog(
-      context,
-      message: '是否暂存输入的内容于本地？下次进入发帖页时将自动恢复。',
-      cancelText: '不暂存',
-      confirmText: '暂存',
-    );
-    _exitPromptShowing = false;
-    if (!mounted) return;
-    if (save == null) return; // 点弹窗外部关闭 → 留在本页
-    if (save) {
-      await PostStorage.savePostDraft(_draftToMap());
-    } else {
-      await PostStorage.clearPostDraft();
+    try {
+      final save = await showAppConfirmDialog(
+        context,
+        message: '是否暂存输入的内容于本地？下次进入发帖页时将自动恢复。',
+        cancelText: '不暂存',
+        confirmText: '暂存',
+      );
+      if (!mounted) return;
+      if (save == null) return; // 点弹窗外部关闭 → 留在本页
+      await _bindDraft;
+      final owner = _draftOwner;
+      if (save && owner == null) {
+        _setError('请登录后暂存草稿');
+        return;
+      }
+      if (owner != null) {
+        if (save) {
+          await PostStorage.savePostDraft(owner, _draftToMap());
+        } else {
+          await PostStorage.clearPostDraft(owner);
+        }
+      }
+      if (mounted) Navigator.pop(context);
+    } finally {
+      _exitPromptShowing = false;
     }
-    if (mounted) Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!;
-    final canSubmit = _titleState && _fileState && !_uploading && !_submitting;
+    final canSubmit = _titleState && _filesReady && !_uploading && !_submitting;
     final hasFiles = _images.isNotEmpty || _attachment != null;
     final needsExpand =
         _contentController.text.length >
@@ -640,6 +611,7 @@ class _PostCreatePageState extends State<PostCreatePage>
     return LivePopScope(
       recomputeTrigger: ImageOverlay.isOpen,
       canPop: () =>
+          !_submitting &&
           ImageOverlay.currentEntry == null &&
           !_contentExpandCtrl.isCompleted &&
           !_hasDraftContent,
@@ -649,71 +621,75 @@ class _PostCreatePageState extends State<PostCreatePage>
       },
       child: Scaffold(
         backgroundColor: colors.postCreate.pageBg,
-        body: Stack(
-          children: [
-            Column(
-              children: [
-                _topBar(colors, canSubmit),
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () {
-                      _titleFocus.unfocus();
-                      _contentFocus.unfocus();
-                    },
-                    child: ListView(
-                      padding: EdgeInsets.symmetric(
-                        vertical: AppDimens.postCreatePagePadding,
+        body: AbsorbPointer(
+          absorbing: _submitting,
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  _topBar(colors, canSubmit),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () {
+                        _titleFocus.unfocus();
+                        _contentFocus.unfocus();
+                      },
+                      child: ListView(
+                        padding: EdgeInsets.symmetric(
+                          vertical: AppDimens.postCreatePagePadding,
+                        ),
+                        children: [
+                          // 第一部分：椭圆输入区
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: AppDimens.postCreatePagePadding,
+                            ),
+                            child: _inputCard(colors),
+                          ),
+                          SizedBox(height: AppDimens.postCreateSectionGap),
+                          // 预览区（与内容栏同距屏幕边缘）
+                          if (hasFiles)
+                            Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: AppDimens.postCreatePagePadding,
+                              ),
+                              child: _previewArea(colors),
+                            ),
+                          if (hasFiles)
+                            Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: AppDimens.postCreatePagePadding,
+                              ),
+                              child: Container(
+                                height:
+                                    AppDimens.postCreatePreviewDividerHeight,
+                                color: colors.postCreate.previewDivider,
+                              ),
+                            ),
+                          SizedBox(height: AppDimens.postCreatePreviewGap),
+                          // 第二部分：按钮行
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: AppDimens.postCreateButtonRowPaddingH,
+                            ),
+                            child: _buttonRow(colors, hasFiles, needsExpand),
+                          ),
+                          if (_errorMessage != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: _error(colors),
+                            ),
+                        ],
                       ),
-                      children: [
-                        // 第一部分：椭圆输入区
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: AppDimens.postCreatePagePadding,
-                          ),
-                          child: _inputCard(colors),
-                        ),
-                        SizedBox(height: AppDimens.postCreateSectionGap),
-                        // 预览区（与内容栏同距屏幕边缘）
-                        if (hasFiles)
-                          Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: AppDimens.postCreatePagePadding,
-                            ),
-                            child: _previewArea(colors),
-                          ),
-                        if (hasFiles)
-                          Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: AppDimens.postCreatePagePadding,
-                            ),
-                            child: Container(
-                              height: AppDimens.postCreatePreviewDividerHeight,
-                              color: colors.postCreate.previewDivider,
-                            ),
-                          ),
-                        SizedBox(height: AppDimens.postCreatePreviewGap),
-                        // 第二部分：按钮行
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: AppDimens.postCreateButtonRowPaddingH,
-                          ),
-                          child: _buttonRow(colors, hasFiles, needsExpand),
-                        ),
-                        if (_errorMessage != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: _error(colors),
-                          ),
-                      ],
                     ),
                   ),
-                ),
-              ],
-            ),
-            // 内容展开覆盖层
-            _buildContentExpandOverlay(colors),
-          ],
+                ],
+              ),
+              // 内容展开覆盖层
+              _buildContentExpandOverlay(colors),
+            ],
+          ),
         ),
       ),
     );
@@ -803,6 +779,7 @@ class _PostCreatePageState extends State<PostCreatePage>
                           ),
                           child: TextField(
                             controller: _contentController,
+                            readOnly: _submitting,
                             autofocus: true,
                             maxLines: null,
                             expands: true,
@@ -951,8 +928,14 @@ class _PostCreatePageState extends State<PostCreatePage>
         if (PostStorage.isRegistered()) {
           _titleFocus.requestFocus();
         } else {
-          await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
-          if (mounted) setState(() {});
+          final loggedIn = await Navigator.of(
+            context,
+          ).push(bottomUpRoute<bool>(const RegisterPage()));
+          if (!mounted) return;
+          if (loggedIn == true && _draftOwner == null) {
+            _bindDraft = _bindDraftToAccount();
+          }
+          setState(() {});
         }
       },
       child: Container(
@@ -999,6 +982,7 @@ class _PostCreatePageState extends State<PostCreatePage>
                     : AppDimens.postCreateLabelRestDy + 14,
                 child: TextField(
                   controller: _titleController,
+                  readOnly: _submitting,
                   focusNode: _titleFocus,
                   cursorColor: colors.common.onSurface,
                   style: TextStyle(
@@ -1034,8 +1018,14 @@ class _PostCreatePageState extends State<PostCreatePage>
         if (PostStorage.isRegistered()) {
           _contentFocus.requestFocus();
         } else {
-          await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
-          if (mounted) setState(() {});
+          final loggedIn = await Navigator.of(
+            context,
+          ).push(bottomUpRoute<bool>(const RegisterPage()));
+          if (!mounted) return;
+          if (loggedIn == true && _draftOwner == null) {
+            _bindDraft = _bindDraftToAccount();
+          }
+          setState(() {});
         }
       },
       child: Container(
@@ -1101,6 +1091,7 @@ class _PostCreatePageState extends State<PostCreatePage>
                         height: textHeight,
                         child: TextField(
                           controller: _contentController,
+                          readOnly: _submitting,
                           focusNode: _contentFocus,
                           cursorColor: colors.common.onSurface,
                           keyboardType: TextInputType.multiline,
@@ -1220,7 +1211,11 @@ class _PostCreatePageState extends State<PostCreatePage>
   }
 
   void _openImageOverlay(int index) {
-    if (_images.isEmpty || ImageOverlay.currentEntry != null) return;
+    if (_images.isEmpty ||
+        ImageOverlay.currentEntry != null ||
+        _images.any((img) => !File(img.path).existsSync())) {
+      return;
+    }
     final imageList = _images
         .map((img) => PostImage(fileName: img.name))
         .toList();
@@ -1430,7 +1425,11 @@ class _PreviewThumb extends StatelessWidget {
             height: AppDimens.postCreatePreviewThumbSize,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(6),
-              child: Image.file(File(path), fit: BoxFit.cover),
+              child: Image.file(
+                File(path),
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const Icon(Icons.image_outlined),
+              ),
             ),
           ),
           Positioned(

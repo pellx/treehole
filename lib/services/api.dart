@@ -1,6 +1,7 @@
 import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
-import 'device_credential_store.dart';
+import 'phone_account_store.dart';
+import 'session_service.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
@@ -9,6 +10,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../config/api_config.dart';
 import '../models/api_results.dart';
 import '../models/bound_device.dart';
 import '../models/comment.dart';
@@ -26,26 +28,34 @@ bool _isHttpSuccess(int statusCode) => statusCode >= 200 && statusCode < 300;
 
 class ApiService {
   static final Map<String, String> _publishAttempts = {};
-  static String _publishId(String scope, List<int> payload) {
+  static String _publishId(String scope, List<int> payload) =>
+      _publishAttempt(scope, payload).id;
+
+  static ({String key, String id}) _publishAttempt(
+    String scope,
+    List<int> payload,
+  ) {
     final key = '$scope:${sha256.convert(payload)}';
     if (!_publishAttempts.containsKey(key) && _publishAttempts.length >= 100) {
       _publishAttempts.remove(_publishAttempts.keys.first);
     }
-    return _publishAttempts.putIfAbsent(key, () => const Uuid().v4());
+    return (
+      key: key,
+      id: _publishAttempts.putIfAbsent(key, () => const Uuid().v4()),
+    );
   }
 
-  static const _base = 'https://tree.leisure.xin/node/posts';
-  static const _baseV2 = 'https://tree.leisure.xin/node/posts/v2';
+  static const _base = '$kApiOrigin/node/posts';
+  static const _baseV2 = '$kApiOrigin/node/posts/v2';
   static const _commentBase =
-      'https://tree.leisure.xin/node/posts/comment'; // 回复 API（网页端 v1）
+      '$kApiOrigin/node/posts/comment'; // 回复 API（网页端 v1）
   static const _commentBaseV2 =
-      'https://tree.leisure.xin/node/posts/v2/comment'; // 回复 API（App 端 v2）
+      '$kApiOrigin/node/posts/v2/comment'; // 回复 API（App 端 v2）
   static const _thumbBase =
-      'https://tree.leisure.xin/node/file-processor/convert/2webp/upload';
+      '$kApiOrigin/node/file-processor/convert/2webp/upload';
   static const _originalBase = 'https://www.leisure.xin:33433/upload';
-  static const _uploadBase =
-      'https://tree.leisure.xin/node/file-processor/upload';
-  static const _versionBase = 'https://tree.leisure.xin/node/versions';
+  static const _uploadBase = '$kApiOrigin/node/file-processor/upload';
+  static const _versionBase = '$kApiOrigin/node/versions';
   static const _timeout = Duration(seconds: 30);
   static const _useMock = false;
 
@@ -390,19 +400,23 @@ class ApiService {
   /// 上传通过请求头携带登录凭据，发布标识在相同内容重试时复用。
   static Future<UploadResult?> uploadFile(
     PostUploadType type,
-    File file,
-  ) async {
+    File file, {
+    int? expectedUserId,
+  }) async {
     try {
-      final id = await DeviceCredentialStore.getSessionId();
-      final secret = await DeviceCredentialStore.getSessionSecret();
-      if (id == null || secret == null) {
-        lastError = '请先登录再上传';
+      final account = await SessionService.instance.freshAccount(
+        expectedUserId: expectedUserId,
+      );
+      if (account == null) {
+        lastError = '请确认登录账号后再上传';
         return null;
       }
+      final session = account.session;
+      final id = session.id;
       final request = http.MultipartRequest('POST', Uri.parse(_uploadBase));
       request.headers.addAll({
         'x-session-id': '$id',
-        'x-session-secret': secret,
+        'x-session-secret': session.secret,
         'x-publish-id': _publishId('upload:$id', await file.readAsBytes()),
       });
       request.fields['type'] = type.apiValue;
@@ -432,22 +446,32 @@ class ApiService {
   /// v2 发帖：session 必带；user_id / 署名作者由后端按 session 解析落库
   static Future<Post?> createPost(
     PostDraft draft, {
+    int? userId,
+    Future<void> Function()? acknowledgeDraft,
     required int sessionId,
     required String sessionSecret,
   }) async {
     try {
-      final body = draft.toJson()
-        ..['session_id'] = sessionId
-        ..['session_secret'] = sessionSecret;
+      final payload = draft.toJson();
+      final scope = userId == null ? 'session:$sessionId' : 'user:$userId';
+      final attempt = _publishAttempt(
+        'post:$scope',
+        utf8.encode(jsonEncode(payload)),
+      );
+      final requestId = userId == null
+          ? attempt.id
+          : await PostStorage.savePublicationAttempt(attempt.key, attempt.id);
+      final body = {
+        ...payload,
+        'session_id': sessionId,
+        'session_secret': sessionSecret,
+      };
       final res = await _client
           .post(
             Uri.parse(_baseV2),
             headers: {
               'Content-Type': 'application/json',
-              'x-publish-id': _publishId(
-                '_baseV2:$sessionId',
-                utf8.encode(jsonEncode(body)),
-              ),
+              'x-publish-id': requestId,
             },
             body: jsonEncode(body),
           )
@@ -459,7 +483,9 @@ class ApiService {
         lastError = _parseErrorMessage(res.body);
         return null;
       }
-      return Post.fromJson(jsonDecode(res.body));
+      final post = Post.fromJson(jsonDecode(res.body));
+      await _finishPublishAttempt(attempt, requestId, userId, acknowledgeDraft);
+      return post;
     } catch (e) {
       debugPrint('[ApiService] createPost error: $e');
       return null;
@@ -492,6 +518,8 @@ class ApiService {
 
   /// v2 回复：session 必带；user_id / 署名作者由后端按 session 解析落库
   static Future<Comment?> createComment({
+    int? userId,
+    Future<void> Function()? acknowledgeDraft,
     required int postId,
     required String content,
     bool isAnonymous = false,
@@ -499,10 +527,21 @@ class ApiService {
     required String sessionSecret,
   }) async {
     try {
-      final body = <String, dynamic>{
+      final payload = {
         'postId': postId,
         'content': content,
         'is_anonymous': isAnonymous,
+      };
+      final scope = userId == null ? 'session:$sessionId' : 'user:$userId';
+      final attempt = _publishAttempt(
+        'comment:$scope',
+        utf8.encode(jsonEncode(payload)),
+      );
+      final requestId = userId == null
+          ? attempt.id
+          : await PostStorage.savePublicationAttempt(attempt.key, attempt.id);
+      final body = {
+        ...payload,
         'session_id': sessionId,
         'session_secret': sessionSecret,
       };
@@ -511,10 +550,7 @@ class ApiService {
             Uri.parse(_commentBaseV2),
             headers: {
               'Content-Type': 'application/json',
-              'x-publish-id': _publishId(
-                '_commentBaseV2:$sessionId',
-                utf8.encode(jsonEncode(body)),
-              ),
+              'x-publish-id': requestId,
             },
             body: jsonEncode(body),
           )
@@ -526,10 +562,27 @@ class ApiService {
         lastError = _parseErrorMessage(res.body);
         return null;
       }
-      return Comment.fromJson(jsonDecode(res.body));
+      final comment = Comment.fromJson(jsonDecode(res.body));
+      await _finishPublishAttempt(attempt, requestId, userId, acknowledgeDraft);
+      return comment;
     } catch (e) {
       debugPrint('[ApiService] createComment error: $e');
       return null;
+    }
+  }
+
+  static Future<void> _finishPublishAttempt(
+    ({String key, String id}) attempt,
+    String requestId,
+    int? userId,
+    Future<void> Function()? acknowledgeDraft,
+  ) async {
+    await acknowledgeDraft?.call();
+    if (userId != null) {
+      await PostStorage.clearPublicationAttempt(attempt.key, requestId);
+    }
+    if (_publishAttempts[attempt.key] == attempt.id) {
+      _publishAttempts.remove(attempt.key);
     }
   }
 
@@ -592,7 +645,27 @@ class ApiService {
 
   // ---- 账号注册 ----
 
-  static const _userBase = 'https://tree.leisure.xin/node/user';
+  static const _userBase = '$kApiOrigin/node/user';
+
+  static Future<bool> closeAccount(PhoneAccount account) async {
+    try {
+      final response = await _client
+          .post(
+            Uri.parse('$_userBase/account/close'),
+            headers: {
+              'Content-Type': 'application/json',
+              'x-session-id': '${account.sessionId}',
+              'x-session-secret': account.sessionSecret,
+            },
+            body: jsonEncode({'confirm': true}),
+          )
+          .timeout(_timeout);
+      return response.statusCode == 200 &&
+          (jsonDecode(response.body) as Map)['success'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// POST /user/check — 纯查询，不消耗验证码/PoW，返回该指纹是否已注册
   /// 失败返回 null 并设置 lastError（网络/超时/服务端错误），成功清空旧错误

@@ -11,6 +11,7 @@ class SmsDimens {
   // ── 页面框架 ──
   static const double pageHPadding = 24;
   static const double backIconSize = 22;
+
   /// 返回按钮图标左缘距屏幕左缘的绝对距离（不受点击区宽度和页面边距影响）
   static const double backIconLeftInset = 10;
   static const double backTapHeight = 36;
@@ -32,6 +33,21 @@ class SmsDimens {
   static const double boxBorderWidth = 1;
   static const double boxHPadding = 16;
 
+  // ── 原账号卡片 ──
+  static const double savedAvatarRadius = 28;
+  static const double savedAvatarGap = 14;
+  static const double savedNameGap = 6;
+  static const double savedMetaGap = 2;
+  static const double savedTagHPadding = 8;
+  static const double savedTagVPadding = 2;
+  static const double savedTagRadius = 4;
+  static const double savedButtonHeight = 50;
+  static const double savedButtonRadius = 14;
+  static const double savedButtonFontSize = 16;
+  static const double savedButtonSecondaryFontSize = 14;
+  static const double savedRegisterFontSize = 15;
+  static const double savedDisclaimerFontSize = 12;
+
   // ── +86 前缀 ──
   static const double prefixFontSize = 18;
   static const FontWeight prefixFontWeight = FontWeight.w600;
@@ -43,9 +59,11 @@ class SmsDimens {
 
   // ── 输入框内文字 ──
   static const double fieldFontSize = 17;
+
   /// 名字输入框提示语略小一号
   static const double nameHintFontSize = 15;
   static const double suffixFontSize = 13;
+
   /// 「重新发送」链接的水平/垂直点击内边距
   static const double suffixHPadding = 8;
   static const double suffixVPadding = 8;

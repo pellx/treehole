@@ -4,4 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 联调本机测试后端（http://内网IP:7300）需要明文 HTTP；只作用于 debug 包，release 不受影响 -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

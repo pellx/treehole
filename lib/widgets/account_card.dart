@@ -13,6 +13,8 @@ class AccountCardData {
   final DateTime? createdAt;
   /// 完整或缓存预览用 token（展示时一律遮罩）
   final String userToken;
+  /// 第二行文案；为空时展示遮罩后的 token
+  final String? subtitle;
   /// 是否为当前登录账户
   final bool isCurrent;
   /// 是否可交互（切号冷却中他户为 false）
@@ -25,6 +27,7 @@ class AccountCardData {
     required this.displayId,
     this.createdAt,
     required this.userToken,
+    this.subtitle,
     this.isCurrent = false,
     this.enabled = true,
   });
@@ -115,7 +118,7 @@ class AccountCard extends StatelessWidget {
                     ),
                     const SizedBox(height: AccentDimens.deviceCardTitleBottom),
                     Text(
-                      maskToken(data.userToken),
+                      data.subtitle ?? maskToken(data.userToken),
                       style: TextStyle(
                         fontSize: AccentDimens.tokenValueFontSize,
                         color: onSurface.withValues(

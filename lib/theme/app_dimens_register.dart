@@ -95,12 +95,12 @@ class RegisterDimens {
   static const double stepDefaultAlpha = 0.6;
   static const double stepErrorGap = 16; // 步骤区和错误信息间距
 
-  // ── 验证码嵌入视图（registering 阶段显示；此前隐藏预渲染）──
+  // ── 验证码嵌入视图（registering 阶段显示）──
   // 高度 320：拼图/滑块二次挑战面板会在验证条下方展开，需预留空间；
   // 一点即过形态仅条高约 40，多余部分透明不可见。
-  // VOffset 154 使 320 高视图的顶部与原 72 高视图一致（中心-6），
-  // 验证条视觉位置不变
-  static const double captchaVOffset = 154;
+  // 验证条顶部 = 中心 - 160 + VOffset；VOffset 170 即中心 +10，
+  // 与上方阶段标题（中心 -22）拉开约 18 的间距
+  static const double captchaVOffset = 170;
   static const double captchaHOffset = 0;
   static const double captchaHeight = 320;
   /// 验证条 SDK 固定 320 宽，内边距须保证容器 ≥ 320（屏宽 - 2×20）

@@ -21,7 +21,7 @@ class _LayoutApi implements DmApi {
   @override
   int get sessionId => 12;
   @override
-  String get accountToken => 'layout-test';
+  String get accountKey => 'layout-test';
 
   @override
   Future<Map<String, dynamic>> request(
@@ -93,7 +93,7 @@ class _RetainedApi implements DmApi {
   @override
   int get sessionId => 12;
   @override
-  String get accountToken => 'retained-test';
+  String get accountKey => 'retained-test';
   @override
   Future<Map<String, dynamic>> request(
     String path, {
@@ -134,6 +134,51 @@ class _RetainedApi implements DmApi {
   void close() {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ComposeApi extends _LayoutApi {
+  final int userId;
+  var submitted = 0;
+  _ComposeApi(this.userId);
+
+  @override
+  String get accountKey => 'compose:$userId';
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    if (body != null) {
+      submitted++;
+      throw StateError('unexpected submission');
+    }
+    return {'user_id': userId, 'items': [], 'next_before_id': null};
+  }
+}
+
+class _PagedApi extends _LayoutApi {
+  final readAll = Completer<Map<String, dynamic>>();
+  bool clearing = false;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    if (path == 'read-all') {
+      clearing = true;
+      return readAll.future;
+    }
+    final firstPage = path == 'conversations';
+    final data = await super.request(path);
+    final items = data['items'] as List<Map<String, dynamic>>;
+    return {
+      ...data,
+      'items': firstPage ? items.take(1).toList() : items.skip(1).toList(),
+      'next_before_id': firstPage ? 1 : null,
+    };
+  }
 }
 
 void main() {
@@ -206,6 +251,98 @@ void main() {
     });
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+    'a direct message dialog cannot submit after its account changes',
+    (tester) async {
+      DmNotifications.debugPermissionStatus = () async => false;
+      final first = _ComposeApi(1);
+      final second = _ComposeApi(2);
+      final api = ValueNotifier<DmApi>(first);
+      addTearDown(api.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [AppColors.light]),
+          home: ValueListenableBuilder<DmApi>(
+            valueListenable: api,
+            builder: (_, value, _) => MessagesPage(api: value),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '发起私信'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '42');
+      api.value = second;
+      await tester.pump();
+      notifyAccountDisplayChanged();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('开始聊天'));
+      await tester.pumpAndSettle();
+      expect(first.submitted, 0);
+      expect(second.submitted, 0);
+    },
+  );
+
+  testWidgets('loading another conversation page retains the first page', (
+    tester,
+  ) async {
+    DmNotifications.debugPermissionStatus = () async => false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: const [AppColors.light]),
+        home: MessagesPage(api: _PagedApi()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('林同学'), findsOneWidget);
+    await tester.tap(find.text('加载更多会话'));
+    await tester.pumpAndSettle();
+    expect(find.text('林同学'), findsOneWidget);
+    expect(find.text('同桌'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a late read-all response leaves the newly selected inbox unread',
+    (tester) async {
+      DmNotifications.debugPermissionStatus = () async => false;
+      final first = _PagedApi();
+      final api = ValueNotifier<DmApi>(first);
+      addTearDown(api.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [AppColors.light]),
+          home: ValueListenableBuilder<DmApi>(
+            valueListenable: api,
+            builder: (_, value, _) => MessagesPage(api: value),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('一键清理未读'));
+      await tester.pump();
+      expect(first.clearing, isTrue);
+      api.value = _LayoutApi();
+      await tester.pump();
+      notifyAccountDisplayChanged();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DmConversationTile>(find.byType(DmConversationTile).first)
+            .conversation['unread_count'],
+        5,
+      );
+      first.readAll.complete({});
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DmConversationTile>(find.byType(DmConversationTile).first)
+            .conversation['unread_count'],
+        5,
+      );
+      expect(find.text('已清理未读消息'), findsNothing);
+    },
+  );
 
   for (final dark in [false, true]) {
     testWidgets(

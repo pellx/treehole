@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../config/api_config.dart';
+
 /// `binding.unbound` 推送摘要（含踢人设备，字段对齐 README 附录 E）
 class BindingUnboundInfo {
   final String reason;
@@ -100,7 +102,7 @@ class RealtimeService {
   static final RealtimeService instance = RealtimeService._();
 
   /// 与 HTTP API 同源（反代终结 TLS）
-  static const _host = 'https://tree.leisure.xin';
+  static const _host = kApiOrigin;
   static const _path = '/node/socket.io';
 
   /// Authenticated ready/change notifications, scoped to the originating session.
@@ -126,10 +128,11 @@ class RealtimeService {
 
   io.Socket? _socket;
   int? _connectedSessionId;
+  String? _connectedSessionSecret;
   bool _handlersBound = false;
 
   void Function(BindingUnboundInfo? info)? onBindingUnbound;
-  VoidCallback? onSessionInvalidated;
+  void Function(int)? onSessionInvalidated;
 
   /// UI：连接状态文案（未连接 / 连接中 / 已连接 / 错误…）
   final ValueNotifier<String> connectionLabel = ValueNotifier<String>('未连接');
@@ -146,10 +149,15 @@ class RealtimeService {
   /// 用当前 session 建连；同 session 已连接则跳过。
   void connect({required int sessionId, required String sessionSecret}) {
     if (sessionSecret.isEmpty) return;
-    if (_connectedSessionId == sessionId && isConnected) return;
+    if (_connectedSessionId == sessionId &&
+        _connectedSessionSecret == sessionSecret &&
+        isConnected) {
+      return;
+    }
 
     disconnect();
     _connectedSessionId = sessionId;
+    _connectedSessionSecret = sessionSecret;
     connectionLabel.value = '连接中…';
 
     final socket = io.io(
@@ -171,17 +179,18 @@ class RealtimeService {
     final boundSessionId = sessionId;
 
     socket.onConnect((_) {
+      if (!identical(_socket, socket)) return;
       debugPrint('[Realtime] connected session=$boundSessionId');
       connectionLabel.value = '已连接';
     });
     socket.onDisconnect((_) {
       debugPrint('[Realtime] disconnected session=$boundSessionId');
+      if (!identical(_socket, socket)) return;
       testRunning.value = false;
-      if (_connectedSessionId == boundSessionId) {
-        connectionLabel.value = '未连接';
-      }
+      connectionLabel.value = '未连接';
     });
     socket.onConnectError((err) {
+      if (!identical(_socket, socket)) return;
       debugPrint('[Realtime] connect error: $err');
       connectionLabel.value = '连接失败';
     });
@@ -190,7 +199,7 @@ class RealtimeService {
     });
 
     socket.on('session.ready', (_) {
-      if (_connectedSessionId != boundSessionId) return;
+      if (!identical(_socket, socket)) return;
       _dmEvents.add((
         sessionId: boundSessionId,
         conversationId: null,
@@ -198,7 +207,7 @@ class RealtimeService {
       ));
     });
     socket.on('system.changed', (_) {
-      if (_connectedSessionId != boundSessionId) return;
+      if (!identical(_socket, socket)) return;
       _dmEvents.add((
         sessionId: boundSessionId,
         conversationId: 0,
@@ -206,7 +215,7 @@ class RealtimeService {
       ));
     });
     socket.on('dm.changed', (data) {
-      if (_connectedSessionId != boundSessionId || data is! Map) return;
+      if (!identical(_socket, socket) || data is! Map) return;
       final id = data['conversation_id'];
       if (id is! int) return;
       _dmEvents.add((
@@ -217,17 +226,17 @@ class RealtimeService {
     });
 
     socket.on('binding.unbound', (data) {
-      if (_connectedSessionId != boundSessionId) return;
+      if (!identical(_socket, socket)) return;
       debugPrint('[Realtime] binding.unbound: $data');
       onBindingUnbound?.call(BindingUnboundInfo.fromPayload(data));
     });
     socket.on('session.invalidated', (data) {
-      if (_connectedSessionId != boundSessionId) return;
+      if (!identical(_socket, socket)) return;
       debugPrint('[Realtime] session.invalidated: $data');
-      onSessionInvalidated?.call();
+      onSessionInvalidated?.call(boundSessionId);
     });
     socket.on('test.tick', (data) {
-      if (_connectedSessionId != boundSessionId) return;
+      if (!identical(_socket, socket)) return;
       final n = _readTickN(data);
       final at = _readTickAt(data);
       lastTestTickLabel.value = n == null
@@ -242,6 +251,7 @@ class RealtimeService {
     final socket = _socket;
     _socket = null;
     _connectedSessionId = null;
+    _connectedSessionSecret = null;
     connectionLabel.value = '未连接';
     if (socket == null) return;
     try {
@@ -279,7 +289,7 @@ class RealtimeService {
   /// 仅绑一次业务回调，避免重复注册
   void bindHandlers({
     required void Function(BindingUnboundInfo? info) bindingUnbound,
-    required VoidCallback sessionInvalidated,
+    required void Function(int) sessionInvalidated,
   }) {
     if (_handlersBound) return;
     _handlersBound = true;
