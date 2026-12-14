@@ -4,16 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:treehole/services/post/post_preload.service.dart';
+import 'package:treehole/storage/storage_initializer.dart';
+
 import '../support/api_mock.dart';
-import 'package:treehole/services/startup_posts.dart';
-import 'package:treehole/services/storage.dart';
 
 void main() {
   late Directory directory;
   setUpAll(() async {
     directory = await Directory.systemTemp.createTemp('treehole_startup_posts');
     Hive.init(directory.path);
-    await PostStorage.init();
+    await StorageInitializer.init();
   });
   tearDownAll(() async {
     await Hive.close();
@@ -42,16 +43,16 @@ void main() {
         }),
       );
 
-      StartupPosts.start();
-      final list = await StartupPosts.takeList();
-      final post = await StartupPosts.takePost(321);
+      PostPreloadService.start();
+      final list = await PostPreloadService.takeList();
+      final post = await PostPreloadService.takePost(321);
 
       expect(list!.items.single.id, 321);
       expect(post!.title, 'prefetched post');
       expect(listCalls, 1);
       expect(postCalls, 1);
-      expect(StartupPosts.takeList(), isNull);
-      expect(StartupPosts.takePost(321), isNull);
+      expect(PostPreloadService.takeList(), isNull);
+      expect(PostPreloadService.takePost(321), isNull);
     },
   );
 
@@ -78,15 +79,15 @@ void main() {
       }),
     );
 
-    StartupPosts.start();
+    PostPreloadService.start();
     StartupPostSnapshot? snapshot;
     for (var i = 0; i < 100 && snapshot == null; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      snapshot = StartupPosts.takeReadySnapshot();
+      snapshot = PostPreloadService.takeReadySnapshot();
     }
     expect(snapshot?.posts.single.title, 'ready');
     expect(snapshot?.list.items.single.id, 322);
-    expect(StartupPosts.takeList(), isNull);
+    expect(PostPreloadService.takeList(), isNull);
     expect(listCalls, 1);
     expect(postCalls, 1);
   });

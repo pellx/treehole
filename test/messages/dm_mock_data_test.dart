@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:treehole/services/messages/dm_mock_data.dart';
+import 'package:treehole/debug/messages/dm_mock_data.dart';
 
 void main() {
   final store = DmMockData.instance;

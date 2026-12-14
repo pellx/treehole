@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../services/timezone_service.dart';
+import '../../models/timezone.model.dart';
+import '../../services/timezone.service.dart';
 import '../../theme/common/app_colors.dart';
 import '../../widgets/app_app_bar.dart';
 

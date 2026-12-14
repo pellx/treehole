@@ -1,14 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:treehole/services/messages/dm_inbox.dart';
+import 'package:treehole/services/messages/dm_inbox.service.dart';
 
 void main() {
   test('reset clears the unread badge without a network request', () {
-    DmInbox.unread.value = 5;
-    DmInbox.hasUnread.value = true;
+    DmInboxService.unread.value = 5;
+    DmInboxService.hasUnread.value = true;
 
-    DmInbox.reset();
+    DmInboxService.reset();
 
-    expect(DmInbox.unread.value, 0);
-    expect(DmInbox.hasUnread.value, isFalse);
+    expect(DmInboxService.unread.value, 0);
+    expect(DmInboxService.hasUnread.value, isFalse);
   });
 }

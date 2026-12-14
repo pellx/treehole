@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../models/version_info.dart';
+import '../models/version_info.model.dart';
 import '../theme/common/app_colors.dart';
 import '../theme/post/post_card_theme.dart';
 import '../theme/settings/settings_theme.dart';

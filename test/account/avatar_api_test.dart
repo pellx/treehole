@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-
-import 'package:treehole/models/api_results.dart';
-import '../support/api_mock.dart';
-import 'package:treehole/api/user/profile_api.dart';
 import 'package:treehole/api/core/api_exception.dart';
+import 'package:treehole/api/user/profile.api.dart';
+import 'package:treehole/models/account/user_profile.model.dart';
+
+import '../support/api_mock.dart';
 
 void main() {
   late Directory temporary;

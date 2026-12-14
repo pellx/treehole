@@ -1,27 +1,30 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../api/messages/dm_api.dart';
+
+import '../../debug/messages/dm_mock_chat_page.dart';
+import '../../debug/messages/dm_mock_data.dart';
 import '../../services/account/account_display.dart';
-import '../../services/messages/dm_notifications.dart';
-import '../../services/messages/dm_inbox.dart';
-import '../../services/messages/dm_mock_data.dart';
-import '../../services/realtime_service.dart';
+import '../../services/messages/dm.service.dart';
+import '../../services/messages/dm_inbox.service.dart';
+import '../../services/messages/dm_notification.service.dart';
+import '../../services/realtime.service.dart';
+import '../../theme/messages/dm_theme.dart';
+import '../../theme/messages/messages_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/messages/dm_conversation_tile.dart';
 import '../../widgets/messages/message_inbox_shortcuts.dart';
-import '../../theme/messages/dm_theme.dart';
-import '../../theme/messages/messages_theme.dart';
 import '../account/register_page.dart';
 import 'dm_chat_page.dart';
-import 'dm_mock_chat_page.dart';
 import 'system_inbox_page.dart';
 
 class MessagesPage extends StatefulWidget {
   final bool active;
-  final DmApi? api;
+  final DmService? api;
   const MessagesPage({super.key, this.active = true, this.api});
 
   @override
@@ -30,7 +33,7 @@ class MessagesPage extends StatefulWidget {
 
 class _MessagesPageState extends State<MessagesPage>
     with WidgetsBindingObserver {
-  DmApi? _api;
+  DmService? _api;
   final List<Map<String, dynamic>> _items = [];
   int? _userId;
   int? _next;
@@ -47,14 +50,14 @@ class _MessagesPageState extends State<MessagesPage>
   bool _notificationsEnabled = false;
 
   /// 设置里的「消息模块测试」是否开启：开启后列表与聊天页全部走内存假数据。
-  bool get _mock => DmMockData.instance.enabled;
+  bool get _mock => kDebugMode && DmMockData.instance.enabled;
 
   void _onMockChanged() {
     if (!mounted) return;
     setState(() {});
   }
 
-  Future<void> _prefetchSystemInboxes(DmApi api) async {
+  Future<void> _prefetchSystemInboxes(DmService api) async {
     await Future.wait([
       for (final category in ['reply', 'announcement', 'moderation'])
         api.inbox(category).then((_) {}, onError: (Object _) {}),
@@ -63,7 +66,7 @@ class _MessagesPageState extends State<MessagesPage>
 
   Future<void> _refreshNotificationPermission() async {
     try {
-      final enabled = await DmNotifications.permissionEnabled();
+      final enabled = await DmNotificationService.permissionEnabled();
       if (mounted) setState(() => _notificationsEnabled = enabled == true);
     } catch (_) {}
   }
@@ -87,7 +90,7 @@ class _MessagesPageState extends State<MessagesPage>
     });
     WidgetsBinding.instance.addObserver(this);
     accountDisplayEpoch.addListener(_accountChanged);
-    DmMockData.instance.addListener(_onMockChanged);
+    if (kDebugMode) DmMockData.instance.addListener(_onMockChanged);
     unawaited(_refreshNotificationPermission());
     _scheduleReload();
   }
@@ -141,7 +144,7 @@ class _MessagesPageState extends State<MessagesPage>
 
   Future<void> _load({bool reset = false, bool silent = false}) async {
     if (_mock) {
-      // 测试模式：数据完全来自内存，不初始化 DmApi、不发任何请求。
+      // 测试模式：数据完全来自内存，不初始化 DmService、不发任何请求。
       if (mounted) {
         setState(() {
           _busy = false;
@@ -163,7 +166,7 @@ class _MessagesPageState extends State<MessagesPage>
       if (reset && (!silent || _api == null)) {
         _api?.close();
         _api = null;
-        final local = widget.api == null ? await DmApi.openLocal() : null;
+        final local = widget.api == null ? await DmService.openLocal() : null;
         final cachedAccount = local?.accountKey;
         if (local != null) {
           try {
@@ -194,7 +197,7 @@ class _MessagesPageState extends State<MessagesPage>
             _systemCounts = {};
           });
         }
-        final api = widget.api ?? await DmApi.open();
+        final api = widget.api ?? await DmService.open();
         if (!mounted || generation != _generation) {
           api.close();
           return;
@@ -224,7 +227,7 @@ class _MessagesPageState extends State<MessagesPage>
         _nextPinned = data['next_before_pinned'] as int? ?? 0;
         _systemCounts = summary['counts'] as Map<String, dynamic>;
       });
-      if (widget.active) unawaited(DmInbox.refresh());
+      if (widget.active) unawaited(DmInboxService.refresh());
     } catch (error) {
       if (mounted && generation == _generation) {
         setState(() {
@@ -254,7 +257,7 @@ class _MessagesPageState extends State<MessagesPage>
 
   Future<void> _openNotificationSettings() async {
     try {
-      await DmNotifications.openSystemNotificationSettings();
+      await DmNotificationService.openSystemNotificationSettings();
       await _refreshNotificationPermission();
     } catch (_) {
       if (mounted) showAppToast(context, message: '无法打开通知设置');
@@ -392,7 +395,7 @@ class _MessagesPageState extends State<MessagesPage>
         if (conversation is Map<String, dynamic>) item.addAll(conversation);
       });
       showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
-      unawaited(DmInbox.refresh());
+      unawaited(DmInboxService.refresh());
     } catch (error) {
       if (mounted) showAppToast(context, message: error.toString());
     } finally {
@@ -418,7 +421,7 @@ class _MessagesPageState extends State<MessagesPage>
         }
         _systemCounts = {'announcement': 0, 'moderation': 0, 'reply': 0};
       });
-      unawaited(DmInbox.refresh());
+      unawaited(DmInboxService.refresh());
       showAppToast(context, message: '已清理未读消息');
     } catch (error) {
       if (mounted) showAppToast(context, message: error.toString());
@@ -452,7 +455,7 @@ class _MessagesPageState extends State<MessagesPage>
     _realtimeSubscription?.cancel();
     _api?.close();
     accountDisplayEpoch.removeListener(_accountChanged);
-    DmMockData.instance.removeListener(_onMockChanged);
+    if (kDebugMode) DmMockData.instance.removeListener(_onMockChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

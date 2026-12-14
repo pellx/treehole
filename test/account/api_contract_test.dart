@@ -1,14 +1,16 @@
 import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:treehole/api/core/api_client.dart';
 import 'package:treehole/api/core/api_exception.dart';
 import 'package:treehole/api/core/auth_interceptor.dart';
-import 'package:treehole/api/user/auth_api.dart';
-import 'package:treehole/api/user/phone_api.dart';
-import 'package:treehole/api/user/session_api.dart';
-import 'package:treehole/models/device_fingerprint.dart';
+import 'package:treehole/api/user/auth.api.dart';
+import 'package:treehole/api/user/phone.api.dart';
+import 'package:treehole/api/user/session.api.dart';
+import 'package:treehole/models/account/device_fingerprint.model.dart';
+
 import '../support/api_mock.dart';
 
 void main() {

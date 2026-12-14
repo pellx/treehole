@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../theme/common/app_colors.dart';
-import '../../theme/account/sms_theme.dart';
-import '../../services/account/phone_flow.dart';
 import '../../api/core/api_exception.dart';
+import '../../services/account/phone_auth.service.dart';
+import '../../theme/account/sms_theme.dart';
+import '../../theme/common/app_colors.dart';
 import 'captcha_view.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -25,7 +25,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   bool _sending = false;
   bool _submitting = false;
-  late PhoneFlow _flow = PhoneFlow(change: widget.changePhone);
+  late PhoneAuthService _flow = PhoneAuthService(change: widget.changePhone);
   final _name = TextEditingController();
   bool get _codeSent => _flow.step == PhoneStep.code;
 
@@ -79,7 +79,7 @@ class _RegisterPageState extends State<RegisterPage> {
     _name.clear();
     _codeController.clear();
     setState(() {
-      _flow = PhoneFlow(change: widget.changePhone);
+      _flow = PhoneAuthService(change: widget.changePhone);
       _error = null;
       _cooldown = 0;
     });

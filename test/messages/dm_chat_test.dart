@@ -1,13 +1,14 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:treehole/pages/messages/dm_chat_page.dart';
-import 'package:treehole/api/messages/dm_api.dart';
-import 'package:treehole/services/realtime_service.dart';
+import 'package:treehole/services/messages/dm.service.dart';
+import 'package:treehole/services/realtime.service.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 import 'package:treehole/widgets/account/user_avatar.dart';
 
-class FakeDmApi implements DmApi {
+class FakeDmApi implements DmService {
   final sends = <Map<String, dynamic>>[];
   bool failFirst = true;
   Completer<void>? sendGate;

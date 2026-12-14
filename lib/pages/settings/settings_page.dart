@@ -1,13 +1,14 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../debug/messages/dm_test_page.dart';
 import '../../theme/common/app_colors.dart';
 import '../../theme/settings/settings_theme.dart';
 import '../../theme/account/account_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
-import 'dm_test_page.dart';
 import 'notification_settings_page.dart';
 import 'privacy_policy_page.dart';
 import 'settings_navigation.dart';
@@ -91,7 +92,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _itemDivider(colors),
           const SizedBox(height: 16),
-          _groupTitle(context, '数据与调试'),
+          _groupTitle(context, kDebugMode ? '数据与调试' : '数据'),
           _navTile(
             context,
             icon: Icons.delete_outline,
@@ -99,23 +100,25 @@ class _SettingsPageState extends State<SettingsPage> {
             onTap: _confirmClearData,
           ),
           _itemDivider(colors),
-          _toggleTile(
-            context,
-            icon: Icons.bug_report_outlined,
-            label: '调试模式',
-            value: _debugMode,
-            onChanged: (v) => setState(() => _debugMode = v),
-          ),
-          if (_debugMode) ...[
-            _itemDivider(colors),
-            _navTile(
+          if (kDebugMode) ...[
+            _toggleTile(
               context,
-              icon: Icons.science_outlined,
-              label: '消息模块测试',
-              onTap: () => Navigator.of(
-                context,
-              ).push(topDownRoute(const DmTestPage())),
+              icon: Icons.bug_report_outlined,
+              label: '调试模式',
+              value: _debugMode,
+              onChanged: (v) => setState(() => _debugMode = v),
             ),
+            if (_debugMode) ...[
+              _itemDivider(colors),
+              _navTile(
+                context,
+                icon: Icons.science_outlined,
+                label: '消息模块测试',
+                onTap: () => Navigator.of(
+                  context,
+                ).push(topDownRoute(const DmTestPage())),
+              ),
+            ],
           ],
           _itemDivider(colors),
         ],

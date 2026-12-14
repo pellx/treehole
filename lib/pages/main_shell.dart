@@ -1,22 +1,23 @@
 import 'dart:async';
-import '../services/realtime_service.dart';
-import '../services/account/account_display.dart';
-import '../services/account/device_credential_store.dart';
-import '../services/app_tab_request.dart';
-import '../services/messages/dm_inbox.dart';
-import '../services/messages/dm_notifications.dart';
-import '../widgets/app_toast.dart';
-import '../widgets/app_confirm_dialog.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/account/account_display.dart';
+import '../services/app_tab_request.dart';
+import '../services/messages/dm_inbox.service.dart';
+import '../services/messages/dm_notification.service.dart';
+import '../services/realtime.service.dart';
+import '../storage/credential.storage.dart';
 import '../widgets/app_bottom_nav.dart';
-import 'square/square_page.dart';
+import '../widgets/app_confirm_dialog.dart';
+import '../widgets/app_toast.dart';
+import 'account/user_page.dart';
 import 'favorites/favorites_page.dart';
 import 'messages/messages_page.dart';
-import 'account/user_page.dart';
 import 'post/post_create_page.dart';
 import 'settings/settings_navigation.dart';
+import 'square/square_page.dart';
 
 /// 应用主外壳：底部导航栏 + 各 Tab 内容
 class MainShell extends StatefulWidget {
@@ -31,23 +32,23 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
-    DmNotifications.onOpenMessages = () {
+    DmNotificationService.onOpenMessages = () {
       if (!mounted) return;
       Navigator.of(context).popUntil((route) => route.isFirst);
       setState(() => _currentIndex = 2);
-      DmInbox.refresh();
+      DmInboxService.refresh();
     };
-    unawaited(DmNotifications.initialize().catchError((_) {}));
+    unawaited(DmNotificationService.initialize().catchError((_) {}));
     RealtimeService.instance.connectionLabel.addListener(_connectionChanged);
     accountDisplayEpoch.addListener(_accountChanged);
     _dmSubscription = RealtimeService.instance.dmEvents.listen((event) {
-      DmInbox.refresh();
+      DmInboxService.refresh();
       if (event.notify &&
           event.conversationId != null &&
-          !(DmInbox.visibleConversationId == event.conversationId &&
+          !(DmInboxService.visibleConversationId == event.conversationId &&
               WidgetsBinding.instance.lifecycleState ==
                   AppLifecycleState.resumed)) {
-        unawaited(DmNotifications.show(event.sessionId, event.conversationId!));
+        unawaited(DmNotificationService.show(event.sessionId, event.conversationId!));
         if (mounted &&
             _currentIndex != 2 &&
             WidgetsBinding.instance.lifecycleState ==
@@ -56,7 +57,7 @@ class _MainShellState extends State<MainShell> {
         }
       }
     });
-    DmInbox.refresh();
+    DmInboxService.refresh();
     AppTabRequest.pending.addListener(_onTabRequested);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_remindNotificationPermission());
@@ -64,10 +65,10 @@ class _MainShellState extends State<MainShell> {
   }
 
   Future<void> _remindNotificationPermission() async {
-    if (!DmNotifications.supportsNotifications) return;
+    if (!DmNotificationService.supportsNotifications) return;
     try {
-      if (!await DmNotifications.consumeStartupReminder() || !mounted) return;
-      final enabled = await DmNotifications.permissionEnabled();
+      if (!await DmNotificationService.consumeStartupReminder() || !mounted) return;
+      final enabled = await DmNotificationService.permissionEnabled();
       if (!mounted || enabled == true) return;
       final confirmed = await showAppConfirmDialog(
         context,
@@ -77,7 +78,7 @@ class _MainShellState extends State<MainShell> {
         confirmText: '开启通知',
       );
       if (!mounted || confirmed != true) return;
-      await DmNotifications.requestPermission();
+      await DmNotificationService.requestPermission();
     } catch (_) {
       if (mounted) {
         showAppToast(context, message: '暂时无法请求通知权限，可在消息页点击铃铛开启');
@@ -91,11 +92,11 @@ class _MainShellState extends State<MainShell> {
     // 网络抖动导致短暂断线时保留已确认的未读数，恢复连接后由 refresh 校正，
     // 否则用户会看到角标和通知凭空消失。
     unawaited(
-      DeviceCredentialStore.getSessionId().then((id) {
+      CredentialStorage.getSessionId().then((id) {
         if (id != null) return;
-        DmInbox.unread.value = 0;
-        DmInbox.hasUnread.value = false;
-        unawaited(DmNotifications.clear());
+        DmInboxService.unread.value = 0;
+        DmInboxService.hasUnread.value = false;
+        unawaited(DmNotificationService.clear());
       }).catchError((_) {}),
     );
   }
@@ -104,12 +105,12 @@ class _MainShellState extends State<MainShell> {
   /// 避免 MainShell 一直显示上一个账号的未读数。
   void _accountChanged() {
     unawaited(
-      DeviceCredentialStore.getSessionId().then((id) async {
+      CredentialStorage.getSessionId().then((id) async {
         if (id == null) {
-          DmInbox.reset();
-          await DmNotifications.clear();
+          DmInboxService.reset();
+          await DmNotificationService.clear();
         } else {
-          await DmInbox.refresh();
+          await DmInboxService.refresh();
         }
       }).catchError((_) {}),
     );
@@ -121,7 +122,7 @@ class _MainShellState extends State<MainShell> {
     AppTabRequest.pending.removeListener(_onTabRequested);
     RealtimeService.instance.connectionLabel.removeListener(_connectionChanged);
     accountDisplayEpoch.removeListener(_accountChanged);
-    DmNotifications.onOpenMessages = null;
+    DmNotificationService.onOpenMessages = null;
     super.dispose();
   }
 
@@ -146,7 +147,7 @@ class _MainShellState extends State<MainShell> {
   }
 
   void _onTap(int index) {
-    DmInbox.refresh();
+    DmInboxService.refresh();
     if (index != _currentIndex) {
       HapticFeedback.lightImpact();
       setState(() => _currentIndex = index);
@@ -173,10 +174,10 @@ class _MainShellState extends State<MainShell> {
     return Scaffold(
       body: IndexedStack(index: _currentIndex, children: pages),
       bottomNavigationBar: AnimatedBuilder(
-        animation: Listenable.merge([DmInbox.unread, DmInbox.hasUnread]),
+        animation: Listenable.merge([DmInboxService.unread, DmInboxService.hasUnread]),
         builder: (context, _) => AppBottomNav(
-          unreadCount: DmInbox.unread.value,
-          hasUnread: DmInbox.hasUnread.value,
+          unreadCount: DmInboxService.unread.value,
+          hasUnread: DmInboxService.hasUnread.value,
           currentIndex: _currentIndex,
           onTap: _onTap,
           onPublishTap: _openCreatePost,

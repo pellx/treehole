@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
-import '../../api/user/device_api.dart';
+
 import '../../api/core/api_exception.dart';
-import '../../services/account/session_service.dart';
-import '../../widgets/app_app_bar.dart';
+import '../../api/user/device.api.dart';
+import '../../models/account/device.model.dart';
+import '../../services/account/session.service.dart';
 import '../../widgets/account/account_card.dart';
-import '../../widgets/app_toast.dart';
+import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_confirm_dialog.dart';
+import '../../widgets/app_toast.dart';
 import 'register_page.dart';
 
 class SwitchAccountPage extends StatefulWidget {

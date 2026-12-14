@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:treehole/models/post.dart';
+import 'package:treehole/models/post/post.model.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 import 'package:treehole/widgets/post/post_card.dart';
 

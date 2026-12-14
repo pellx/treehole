@@ -116,7 +116,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
   void initState() {
     super.initState();
     PostStorage.visibilityRevision.addListener(_purgeHidden);
-    final ready = StartupPosts.takeReadySnapshot();
+    final ready = PostPreloadService.takeReadySnapshot();
     if (ready == null) {
       _initLoad();
     } else {
@@ -173,7 +173,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
     final generation = ++_loadGeneration;
     final category = _currentCategory;
     try {
-      final preloaded = category == null ? StartupPosts.takeList() : null;
+      final preloaded = category == null ? PostPreloadService.takeList() : null;
       final res =
           await (preloaded ?? PostService.getIdListV2(category: category));
       if (!mounted || generation != _loadGeneration) return;
@@ -259,7 +259,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
     }
 
     final futures = batch.map((id) async {
-      final preloaded = StartupPosts.takePost(id);
+      final preloaded = PostPreloadService.takePost(id);
       final cached = PostStorage.getPost(id);
       // 缓存未过期 → 直接使用，不再发任何复查请求
       if (cached != null && _isCacheFresh(cached)) {
@@ -301,11 +301,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
     for (final post in _posts) {
       if (!batch.contains(post.id)) continue;
       for (final img in post.images) {
-        if (PostStorage.getThumbnail(img.fileName) == null) {
-          FileApi.downloadThumbnail(img.fileName).then((data) {
-            if (data != null) PostStorage.saveThumbnail(img.fileName, data);
-          });
-        }
+        unawaited(ThumbnailService.load(img.fileName));
       }
     }
 

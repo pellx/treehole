@@ -1,13 +1,15 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
-import '../../api/messages/dm_api.dart';
-import '../../services/messages/dm_inbox.dart';
-import '../../services/realtime_service.dart';
+
+import '../../services/messages/dm.service.dart';
+import '../../services/messages/dm_inbox.service.dart';
+import '../../services/realtime.service.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_toast.dart';
 
 class SystemInboxPage extends StatefulWidget {
-  final DmApi api;
+  final DmService api;
   final String category;
   final String title;
   final Map<String, dynamic>? initialData;
@@ -199,7 +201,7 @@ class _SystemInboxPageState extends State<SystemInboxPage>
 }
 
 class _SystemMessageDetail extends StatefulWidget {
-  final DmApi api;
+  final DmService api;
   final Map<String, dynamic> item;
   final String category;
   const _SystemMessageDetail({
@@ -246,7 +248,7 @@ class _SystemMessageDetailState extends State<_SystemMessageDetail> {
   Future<void> _read() async {
     try {
       await widget.api.readNotification(widget.item['id'] as int);
-      await DmInbox.refresh();
+      await DmInboxService.refresh();
     } catch (error) {
       if (mounted) showAppToast(context, message: '标记已读失败：$error');
     }

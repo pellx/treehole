@@ -5,22 +5,24 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../api/files/file.api.dart';
+import '../../api/posts/posts.api.dart';
 import '../../config/post_limits.dart';
-import '../../models/post.dart';
-import '../../models/post_draft.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/post/image_overlay.dart';
-import '../../widgets/live_pop_scope.dart';
-import '../../models/upload_result.dart';
-import '../../api/files/file_api.dart';
-import '../../api/posts/posts_api.dart';
-
-import '../../services/account/session_service.dart';
-import '../../services/storage.dart';
+import '../../models/files/thumbnail.model.dart';
+import '../../models/files/upload_result.model.dart';
+import '../../models/post/post.model.dart';
+import '../../models/post/post_draft.model.dart';
+import '../../services/account/session.service.dart';
+import '../../services/post/moderation_feedback.dart';
+import '../../storage/account.storage.dart';
+import '../../storage/draft.storage.dart';
+import '../../storage/image.storage.dart';
 import '../../theme/common/app_colors.dart';
 import '../../theme/post/post_create_theme.dart';
 import '../../theme/settings/settings_theme.dart';
-import '../../services/moderation_feedback.dart';
+import '../../widgets/app_confirm_dialog.dart';
+import '../../widgets/live_pop_scope.dart';
+import '../../widgets/post/image_overlay.dart';
 import '../account/register_page.dart';
 import '../settings/settings_navigation.dart';
 
@@ -421,7 +423,7 @@ class _PostCreatePageState extends State<PostCreatePage>
     if (!mounted) return;
     setState(() => _submitting = false);
     HapticFeedback.mediumImpact();
-    await PostStorage.clearPostDraft();
+    await DraftStorage.clearPostDraft();
     if (!mounted) return;
     Navigator.pop(context, true);
   }
@@ -473,7 +475,7 @@ class _PostCreatePageState extends State<PostCreatePage>
   };
 
   void _restoreDraftFromStorage() {
-    final draft = PostStorage.getPostDraft();
+    final draft = DraftStorage.getPostDraft();
     if (draft == null) return;
     final title = (draft['title'] ?? '') as String;
     final content = (draft['content'] ?? '') as String;
@@ -634,9 +636,9 @@ class _PostCreatePageState extends State<PostCreatePage>
     if (!mounted) return;
     if (save == null) return; // 点弹窗外部关闭 → 留在本页
     if (save) {
-      await PostStorage.savePostDraft(_draftToMap());
+      await DraftStorage.savePostDraft(_draftToMap());
     } else {
-      await PostStorage.clearPostDraft();
+      await DraftStorage.clearPostDraft();
     }
     if (mounted) Navigator.pop(context);
   }
@@ -961,7 +963,7 @@ class _PostCreatePageState extends State<PostCreatePage>
     final curve = Curves.easeOut;
     return GestureDetector(
       onTap: () async {
-        if (PostStorage.isRegistered()) {
+        if (AccountStorage.isRegistered()) {
           _titleFocus.requestFocus();
         } else {
           await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
@@ -997,11 +999,11 @@ class _PostCreatePageState extends State<PostCreatePage>
                       ? colors.postCreate.titleLabelFloat
                       : colors.postCreate.titleLabelRest,
                 ),
-                child: Text(PostStorage.isRegistered() ? '标题' : '请注册'),
+                child: Text(AccountStorage.isRegistered() ? '标题' : '请注册'),
               ),
             ),
             // TextField：只在已注册时渲染
-            if (PostStorage.isRegistered())
+            if (AccountStorage.isRegistered())
               AnimatedPositioned(
                 duration: Duration(milliseconds: animMs),
                 curve: curve,
@@ -1044,7 +1046,7 @@ class _PostCreatePageState extends State<PostCreatePage>
 
     return GestureDetector(
       onTap: () async {
-        if (PostStorage.isRegistered()) {
+        if (AccountStorage.isRegistered()) {
           _contentFocus.requestFocus();
         } else {
           await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
@@ -1099,11 +1101,11 @@ class _PostCreatePageState extends State<PostCreatePage>
                             : colors.postCreate.contentLabelRest,
                       ),
                       child: Text(
-                        PostStorage.isRegistered() ? '内容' : '目前未绑定账号',
+                        AccountStorage.isRegistered() ? '内容' : '目前未绑定账号',
                       ),
                     ),
                   ),
-                  if (PostStorage.isRegistered())
+                  if (AccountStorage.isRegistered())
                     AnimatedPositioned(
                       duration: Duration(milliseconds: animMs),
                       curve: curve,
@@ -1254,13 +1256,13 @@ class _PostCreatePageState extends State<PostCreatePage>
     // 本地图片：缓存到 Hive 缩略图，使 ImageOverlay 可以直接找到
     final thumbs = <Uint8List?>[];
     for (final img in _images) {
-      final bytes = PostStorage.getThumbnail(img.name)?.bytes;
+      final bytes = ImageStorage.getThumbnail(img.name)?.bytes;
       if (bytes != null) {
         thumbs.add(bytes);
       } else {
         // 从本地文件读取并缓存
         final fileBytes = File(img.path).readAsBytesSync();
-        PostStorage.saveThumbnail(
+        ImageStorage.saveThumbnail(
           img.name,
           ThumbnailData(bytes: fileBytes, width: 0, height: 0),
         );
@@ -1284,7 +1286,7 @@ class _PostCreatePageState extends State<PostCreatePage>
   // ---- 第二部分：按钮行 ----
 
   Widget _buttonRow(AppColors colors, bool hasFiles, bool needsExpand) {
-    final registered = PostStorage.isRegistered();
+    final registered = AccountStorage.isRegistered();
     return Row(
       children: [
         if (registered)

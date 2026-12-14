@@ -1,7 +1,8 @@
 import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:treehole/services/account/avatar_cropper.dart';
+import 'package:treehole/services/account/avatar_cropper.service.dart';
 
 void main() {
   for (final size in [32, 1024]) {

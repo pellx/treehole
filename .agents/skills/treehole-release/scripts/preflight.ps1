@@ -8,7 +8,7 @@ try {
     $pub = Get-Content pubspec.yaml -Raw
     if ($pub -notmatch "(?m)^version: $([regex]::Escape($Version))\+(\d+)\s*$") { throw 'pubspec version mismatch' }
     $build = $Matches[1]
-    if ((Get-Content lib/models/version_info.dart -Raw) -notmatch "currentVersion = '$([regex]::Escape($Version))'") { throw 'Client version mismatch' }
+    if ((Get-Content lib/models/version_info.model.dart -Raw) -notmatch "currentVersion = '$([regex]::Escape($Version))'") { throw 'Client version mismatch' }
     $status = @(git status --porcelain)
     if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
     if ($status.Count) { $problems.Add('Commit audited changes before packaging') }

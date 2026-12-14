@@ -7,18 +7,18 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:treehole/pages/messages/messages_page.dart';
-import 'package:treehole/api/messages/dm_api.dart';
-import 'package:treehole/services/messages/dm_notifications.dart';
 import 'package:treehole/services/account/account_display.dart';
+import 'package:treehole/services/messages/dm.service.dart';
+import 'package:treehole/services/messages/dm_notification.service.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 import 'package:treehole/theme/messages/dm_theme.dart';
 import 'package:treehole/theme/messages/messages_theme.dart';
+import 'package:treehole/widgets/account/user_avatar.dart';
 import 'package:treehole/widgets/app_app_bar.dart';
 import 'package:treehole/widgets/messages/dm_conversation_tile.dart';
 import 'package:treehole/widgets/messages/message_inbox_shortcuts.dart';
-import 'package:treehole/widgets/account/user_avatar.dart';
 
-class _LayoutApi implements DmApi {
+class _LayoutApi implements DmService {
   @override
   int get sessionId => 12;
   @override
@@ -86,7 +86,7 @@ class _LayoutApi implements DmApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _RetainedApi implements DmApi {
+class _RetainedApi implements DmService {
   final refresh = Completer<Map<String, dynamic>>();
   int conversationCalls = 0;
   final systemPaths = <String>[];
@@ -139,13 +139,13 @@ class _RetainedApi implements DmApi {
 
 void main() {
   tearDown(() {
-    DmNotifications.debugPermissionStatus = null;
+    DmNotificationService.debugPermissionStatus = null;
   });
 
   testWidgets('messages load offscreen and remain visible during tab refresh', (
     tester,
   ) async {
-    DmNotifications.debugPermissionStatus = () async => false;
+    DmNotificationService.debugPermissionStatus = () async => false;
     final api = _RetainedApi();
     final active = ValueNotifier(false);
     addTearDown(active.dispose);
@@ -186,7 +186,7 @@ void main() {
   testWidgets('account change immediately clears the previous inbox', (
     tester,
   ) async {
-    DmNotifications.debugPermissionStatus = () async => false;
+    DmNotificationService.debugPermissionStatus = () async => false;
     final api = _RetainedApi();
     await tester.pumpWidget(
       MaterialApp(
@@ -216,7 +216,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        DmNotifications.debugPermissionStatus = () async => false;
+        DmNotificationService.debugPermissionStatus = () async => false;
 
         await tester.pumpWidget(
           MaterialApp(
@@ -291,7 +291,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    DmNotifications.debugPermissionStatus = () async => false;
+    DmNotificationService.debugPermissionStatus = () async => false;
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(extensions: const [AppColors.light]),
@@ -354,7 +354,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    DmNotifications.debugPermissionStatus = () async => true;
+    DmNotificationService.debugPermissionStatus = () async => true;
     const fontPath = String.fromEnvironment('MESSAGE_LAYOUT_FONT');
     if (fontPath.isNotEmpty) {
       await tester.runAsync(() async {

@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:treehole/pages/messages/system_inbox_page.dart';
-import 'package:treehole/api/messages/dm_api.dart';
+import 'package:treehole/services/messages/dm.service.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 
-class InboxFake implements DmApi {
+class InboxFake implements DmService {
   final reads = <String>[];
   @override
   int get sessionId => 12;

@@ -1,8 +1,9 @@
 import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
-import 'package:treehole/services/messages/message_cache.dart';
-import 'package:treehole/services/messages/message_sync.dart';
+import 'package:treehole/services/messages/message_sync.service.dart';
+import 'package:treehole/storage/message.storage.dart';
 
 void main() {
   late Directory dir;
@@ -29,9 +30,9 @@ void main() {
   test(
     'same-time incremental pages merge without repeats, keep older cursor, and survive reopening',
     () async {
-      final cache = MessageCache(box, 'account-a');
+      final cache = MessageStorage(box, 'account-a');
       var calls = 0;
-      final sync = MessageSync(cache, (namespace, path, {body}) async {
+      final sync = MessageSyncService(cache, (namespace, path, {body}) async {
         calls++;
         final query = Uri.parse(path).queryParameters;
         if (calls == 1) {
@@ -64,14 +65,14 @@ void main() {
       await box.close();
       box = await Hive.openBox<String>('messages');
       expect(
-        MessageCache(
+        MessageStorage(
           box,
           'account-a',
         ).read('dm/conversations/8/messages')!['_after'],
         5,
       );
       expect(
-        MessageCache(box, 'account-b').read('dm/conversations/8/messages'),
+        MessageStorage(box, 'account-b').read('dm/conversations/8/messages'),
         isNull,
       );
     },
@@ -79,8 +80,8 @@ void main() {
   test(
     'a local send does not skip unseen incoming messages or advance the sync cursor',
     () async {
-      final cache = MessageCache(box, 'a');
-      final sync = MessageSync(cache, (_, path, {body}) async {
+      final cache = MessageStorage(box, 'a');
+      final sync = MessageSyncService(cache, (_, path, {body}) async {
         final after = Uri.parse(path).queryParameters['after_seq'];
         if (after == null) {
           return {
@@ -101,13 +102,13 @@ void main() {
     },
   );
   test('network failure retains cached body and confirmed cursor', () async {
-    final cache = MessageCache(box, 'a');
+    final cache = MessageStorage(box, 'a');
     await cache.write('dm/conversations/8/messages', {
       'items': [row(2)],
       '_after': 2,
       '_after_time': row(2)['created_at'],
     });
-    final sync = MessageSync(
+    final sync = MessageSyncService(
       cache,
       (_, __, {body}) async => throw Exception('offline'),
     );
@@ -124,10 +125,10 @@ void main() {
   test(
     'system metadata checks replace redacted/read old messages without refetching unchanged content',
     () async {
-      final cache = MessageCache(box, 'a');
+      final cache = MessageStorage(box, 'a');
       var initial = true;
       var stateCalls = 0;
-      final sync = MessageSync(cache, (_, path, {body}) async {
+      final sync = MessageSyncService(cache, (_, path, {body}) async {
         if (path == 'state') {
           stateCalls++;
           expect(body!['known'], [
@@ -174,8 +175,8 @@ void main() {
   test(
     'paging older content does not move the latest incremental cursor backwards',
     () async {
-      final cache = MessageCache(box, 'a');
-      final sync = MessageSync(cache, (_, path, {body}) async {
+      final cache = MessageStorage(box, 'a');
+      final sync = MessageSyncService(cache, (_, path, {body}) async {
         if (Uri.parse(path).queryParameters['before_seq'] != null) {
           return {
             'items': [row(1)],

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../models/version_info.dart';
-import '../../api/versions/versions_api.dart';
-import '../../services/storage.dart';
+import '../../api/versions/versions.api.dart';
+import '../../models/version_info.model.dart';
+import '../../storage/version.storage.dart';
 import '../../theme/common/app_colors.dart';
 import '../../theme/post/post_card_theme.dart';
 import '../../widgets/app_app_bar.dart';
@@ -28,7 +28,7 @@ class _VersionPageState extends State<VersionPage> {
   }
 
   Future<void> _load() async {
-    final cached = PostStorage.getCachedVersions();
+    final cached = VersionStorage.getCachedVersions();
     if (cached.isNotEmpty && mounted) {
       setState(() {
         _versions = cached;
@@ -38,7 +38,7 @@ class _VersionPageState extends State<VersionPage> {
     final remote = await VersionsApi.getAllVersions();
     if (mounted) {
       if (remote.isNotEmpty) {
-        await PostStorage.saveVersions(remote);
+        await VersionStorage.saveVersions(remote);
         setState(() {
           _versions = remote;
           _loading = false;

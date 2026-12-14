@@ -1,23 +1,23 @@
-import 'package:treehole/services/messages/dm_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:treehole/pages/messages/messages_page.dart';
+import 'package:treehole/services/messages/dm_notification.service.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 import 'package:treehole/theme/messages/messages_theme.dart';
 import 'package:treehole/widgets/app_app_bar.dart';
 
 void main() {
   tearDown(() {
-    DmNotifications.debugPermissionStatus = null;
-    DmNotifications.debugOpenSettings = null;
+    DmNotificationService.debugPermissionStatus = null;
+    DmNotificationService.debugOpenSettings = null;
   });
   testWidgets(
     'notification bell opens system settings and refreshes its checked state',
     (tester) async {
       var enabled = false;
       var opens = 0;
-      DmNotifications.debugPermissionStatus = () async => enabled;
-      DmNotifications.debugOpenSettings = () async {
+      DmNotificationService.debugPermissionStatus = () async => enabled;
+      DmNotificationService.debugOpenSettings = () async {
         opens++;
         enabled = true;
       };
@@ -40,8 +40,8 @@ void main() {
   testWidgets(
     'messages root has only title, clear unread and reply-style actions sheet',
     (tester) async {
-      DmNotifications.debugPermissionStatus = () async => false;
-      DmNotifications.debugOpenSettings = () async {};
+      DmNotificationService.debugPermissionStatus = () async => false;
+      DmNotificationService.debugOpenSettings = () async {};
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(extensions: const [AppColors.light]),

@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../models/comment.dart';
-import '../../models/post.dart';
-import '../../models/post_meta.dart';
-import '../../services/post_service.dart';
-import '../../services/storage.dart';
+import '../../models/post/comment.model.dart';
+import '../../models/post/post.model.dart';
+import '../../models/post/post_meta.model.dart';
+import '../../services/post/post.service.dart';
+import '../../storage/post.storage.dart';
+import '../../storage/search.storage.dart';
 import '../../theme/common/app_colors.dart';
 import '../../theme/common/layout_theme.dart';
 import '../../theme/search/search_theme.dart';
@@ -14,8 +15,8 @@ import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_empty_state.dart';
 import '../../widgets/app_error_state.dart';
 import '../../widgets/app_loading_indicator.dart';
-import '../../widgets/post/image_overlay.dart';
 import '../../widgets/live_pop_scope.dart';
+import '../../widgets/post/image_overlay.dart';
 import '../../widgets/post/post_card.dart';
 
 /// 搜索页：顶部输入栏 + 搜索历史
@@ -192,7 +193,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _loadHistory() async {
-    final history = PostStorage.getSearchHistory();
+    final history = SearchStorage.getSearchHistory();
     setState(() {
       _history = history;
       _deletingIndex = -1;
@@ -200,7 +201,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _deleteSingleHistory(String query) async {
-    await PostStorage.removeSearchHistory(query);
+    await SearchStorage.removeSearchHistory(query);
     _loadHistory();
   }
 
@@ -218,12 +219,12 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _addHistory(String query) async {
-    await PostStorage.addSearchHistory(query);
+    await SearchStorage.addSearchHistory(query);
     _loadHistory();
   }
 
   Future<void> _clearHistory() async {
-    await PostStorage.clearSearchHistory();
+    await SearchStorage.clearSearchHistory();
     _loadHistory();
   }
 

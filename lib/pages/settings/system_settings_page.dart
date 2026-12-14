@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/timezone.service.dart';
 import '../../theme/common/app_colors.dart';
-import '../../services/timezone_service.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_empty_state.dart';
 import 'color_mode_page.dart';

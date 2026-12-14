@@ -1,13 +1,14 @@
 import 'dart:io';
-import 'package:flutter_test/flutter_test.dart';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import '../support/api_mock.dart';
-import 'package:treehole/api/posts/posts_api.dart';
-import 'package:treehole/api/files/file_api.dart';
 import 'package:treehole/api/core/api_exception.dart';
-import 'package:treehole/models/upload_result.dart';
+import 'package:treehole/api/files/file.api.dart';
+import 'package:treehole/api/posts/posts.api.dart';
+import 'package:treehole/models/files/upload_result.model.dart';
+
+import '../support/api_mock.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

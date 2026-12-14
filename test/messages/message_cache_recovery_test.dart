@@ -2,14 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
-import 'package:treehole/services/messages/message_cache.dart';
+import 'package:treehole/storage/message.storage.dart';
 
 void main() {
   test('rebuilds the cache once when the box cannot be decrypted', () async {
     var opens = 0;
     var resets = 0;
 
-    final result = await MessageCache.openWithRecovery<String>(
+    final result = await MessageStorage.openWithRecovery<String>(
       open: () async {
         opens++;
         if (opens == 1) {
@@ -32,7 +32,7 @@ void main() {
     var resets = 0;
 
     await expectLater(
-      MessageCache.openWithRecovery<String>(
+      MessageStorage.openWithRecovery<String>(
         open: () async => throw const FileSystemException('file is locked'),
         reset: () async {
           resets++;
@@ -48,7 +48,7 @@ void main() {
     var opens = 0;
 
     await expectLater(
-      MessageCache.openWithRecovery<String>(
+      MessageStorage.openWithRecovery<String>(
         open: () async {
           opens++;
           throw HiveError('still broken');
@@ -77,7 +77,7 @@ void main() {
     await Hive.close();
 
     var resets = 0;
-    final result = await MessageCache.openWithRecovery<String>(
+    final result = await MessageStorage.openWithRecovery<String>(
       open: () async {
         final box = await Hive.openBox<String>(
           'cache_under_test',

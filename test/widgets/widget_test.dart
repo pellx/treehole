@@ -18,7 +18,7 @@ void main() {
 
   testWidgets('TreeholeApp 基础渲染烟雾测试', (WidgetTester tester) async {
     // 由于 main() 中已初始化 Hive 和 Storage，此处直接测试 App 构建
-    // 注意：完整初始化需要 PostStorage.init()
+    // 注意：完整初始化需要 StorageInitializer.init()
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

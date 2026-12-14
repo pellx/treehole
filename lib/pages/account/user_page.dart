@@ -4,22 +4,21 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../api/user/profile_api.dart';
 import '../../api/core/api_exception.dart';
-import '../../services/account/avatar_cropper.dart';
+import '../../api/user/profile.api.dart';
+import '../../models/account/user_profile.model.dart';
 import '../../services/account/account_display.dart';
-import '../../widgets/account/user_avatar.dart';
-
-import '../../services/account/session_service.dart';
-import '../../services/storage.dart';
-import '../../services/timezone_service.dart';
-import '../../models/api_results.dart';
-import '../../theme/common/app_colors.dart';
+import '../../services/account/avatar_cropper.service.dart';
+import '../../services/account/session.service.dart';
+import '../../services/timezone.service.dart';
+import '../../storage/account.storage.dart';
 import '../../theme/account/account_theme.dart';
+import '../../theme/common/app_colors.dart';
+import '../../widgets/account/user_avatar.dart';
+import '../../widgets/app_toast.dart';
 import '../settings/settings_navigation.dart';
 import '../settings/settings_page.dart';
 import '../settings/version_page.dart';
-import '../../widgets/app_toast.dart';
 import 'device_binding_page.dart';
 import 'register_page.dart';
 import 'switch_account_page.dart';
@@ -52,7 +51,7 @@ class _UserPageState extends State<UserPage> {
   void initState() {
     super.initState();
     _nameController.text =
-        PostStorage.getDisplayName() ?? PostStorage.getUserName();
+        AccountStorage.getDisplayName() ?? AccountStorage.getUserName();
     _nameFocus.addListener(_onNameFocusChange);
     _reloadAccountUi();
 
@@ -74,7 +73,7 @@ class _UserPageState extends State<UserPage> {
     _avatarUrl = null;
     _uploadingAvatar = false;
     _nameController.text =
-        PostStorage.getDisplayName() ?? PostStorage.getUserName();
+        AccountStorage.getDisplayName() ?? AccountStorage.getUserName();
     _displayIdChangedAt = null;
     _nextRename = null;
     _loadProfile();
@@ -133,7 +132,7 @@ class _UserPageState extends State<UserPage> {
       if (!mounted || generation != _accountGeneration) return;
       final path = result?.files.single.path;
       if (path == null) return;
-      preparedAvatar = await AvatarCropper.crop(path, theme: Theme.of(context));
+      preparedAvatar = await AvatarCropperService.crop(path, theme: Theme.of(context));
       if (!mounted ||
           generation != _accountGeneration ||
           preparedAvatar == null) {
@@ -188,7 +187,7 @@ class _UserPageState extends State<UserPage> {
       if (avatarRevision == _avatarRevision) _avatarUrl = profile.avatarUrl;
     });
     if (profile.userDisplayId.isNotEmpty) {
-      await PostStorage.saveDisplayName(profile.userDisplayId);
+      await AccountStorage.saveDisplayName(profile.userDisplayId);
     }
   }
 
@@ -246,7 +245,7 @@ class _UserPageState extends State<UserPage> {
       _exitNameEditing(error: '名字不能为空');
       return;
     }
-    final current = PostStorage.getDisplayName() ?? PostStorage.getUserName();
+    final current = AccountStorage.getDisplayName() ?? AccountStorage.getUserName();
     if (name == current) {
       _nameFocus.unfocus();
       setState(() {
@@ -279,7 +278,7 @@ class _UserPageState extends State<UserPage> {
       }
       if (!mounted || session.id != SessionService.instance.current?.id) return;
       _nextRename = null;
-      await PostStorage.saveDisplayName(result.userDisplayId);
+      await AccountStorage.saveDisplayName(result.userDisplayId);
       _nameController.text = result.userDisplayId;
       setState(() {
         _editingName = false;
@@ -296,7 +295,7 @@ class _UserPageState extends State<UserPage> {
   void _exitNameEditing({String? error}) {
     _nameFocus.unfocus();
     _nameController.text =
-        PostStorage.getDisplayName() ?? PostStorage.getUserName();
+        AccountStorage.getDisplayName() ?? AccountStorage.getUserName();
     setState(() {
       _editingName = false;
       _error = error;
@@ -313,7 +312,7 @@ class _UserPageState extends State<UserPage> {
   Future<void> _openDeviceBinding() async {
     HapticFeedback.lightImpact();
     // 未注册账户时先走注册流程
-    if (!PostStorage.isRegistered()) {
+    if (!AccountStorage.isRegistered()) {
       await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
       if (!mounted) return;
       _reloadAccountUi();
@@ -336,7 +335,7 @@ class _UserPageState extends State<UserPage> {
   Future<void> _openLoginOther() async {
     HapticFeedback.lightImpact();
     // 未注册账户时先走注册流程
-    if (!PostStorage.isRegistered()) {
+    if (!AccountStorage.isRegistered()) {
       await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
       if (!mounted) return;
       _reloadAccountUi();
@@ -457,7 +456,7 @@ class _UserPageState extends State<UserPage> {
     final colors = Theme.of(context).extension<AppColors>()!;
     final onSurface = Theme.of(context).colorScheme.onSurface;
     final isLight = Theme.of(context).brightness == Brightness.light;
-    final isRegistered = PostStorage.isRegistered();
+    final isRegistered = AccountStorage.isRegistered();
 
     final pageBg = isLight ? const Color(0xFFF2F2F2) : const Color(0xFF111111);
 
@@ -603,7 +602,7 @@ class _UserPageState extends State<UserPage> {
   }
 
   Widget _profileCard(AppColors colors, Color onSurface) {
-    final isRegistered = PostStorage.isRegistered();
+    final isRegistered = AccountStorage.isRegistered();
 
     return Container(
       padding: const EdgeInsets.all(16),

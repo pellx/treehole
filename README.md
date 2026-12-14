@@ -20,7 +20,7 @@
 - 客户端仅支持 Android 和 iOS，原生工程分别位于 `android/` 和 `ios/`。
 - `docs/` 收录接口文档、注册测试清单、发布记录和调试日志。
 - `.github/check_ios_release.py` 用于检查 iOS 发布配置、签名和安装包。
-- `test/` 按 `account`、`messages`、`post`、`widgets` 分类。可用 `flutter test test/account` 单独运行账号测试。
+- `test/` 按 `account`、`messages`、`post`、`storage`、`widgets` 分类。可用 `flutter test test/account` 单独运行账号测试。
 
 ```
 lib/
@@ -28,6 +28,7 @@ lib/
 ├── app.dart               # MaterialApp 根组件：主题、生命周期、路由
 ├── app_navigator.dart     # GlobalKey<NavigatorState>，供服务层触发导航
 │
+├── debug/messages/        # 仅 Debug 构建可用，设置 → 数据与调试 → 调试模式 → 消息模块测试
 ├── config/                # 常量配置
 │   ├── local.dart         #   密钥 / SDK 配置（gitignore，不入仓库）
 │   └── post_limits.dart   #   发帖限制（图片数、附件大小等）
@@ -39,11 +40,15 @@ lib/
 │   ├── messages/          # 私信和系统消息
 │   ├── files/             # 文件上传和图片读取
 │   └── versions/          # 版本列表和下载
-├── models/                # 数据模型（纯数据 + JSON 序列化）
-├── services/              # 业务服务（网络、存储、安全、实时通信）
-│   ├── account/           # 会话、凭证、指纹、验证与头像
-│   ├── messages/          # 私信接口、收件箱、缓存、同步与通知
-│   └── *.dart             # 跨模块服务，包括帖子缓存、存储与实时连接
+├── models/                # 账号、帖子、文件、消息等数据结构
+├── storage/               # Hive、安全存储和文件缓存
+├── utils/                 # 无状态的时间解析等工具
+├── services/              # 业务流程
+│   ├── account/           # 会话、指纹、验证与头像
+│   ├── files/             # 缩略图下载、解码与缓存
+│   ├── messages/          # 私信、收件箱、增量同步与通知
+│   ├── post/              # 帖子、预加载与审核提示
+│   └── *.dart             # 实时连接、时区与页面通信
 ├── pages/                 # 页面，按功能模块划分子目录
 │   ├── main_shell.dart    #   底部导航壳（IndexedStack 保活 4 个 tab）
 │   ├── account/           #   注册、登录、验证码、设备绑定、用户资料
@@ -63,13 +68,15 @@ lib/
 ## 分层规则
 
 ```
-pages/ → services/ → api/ → api/core/
-                ↘ models/ ↗
+pages/ → services/ ┬→ api/ → api/core/
+                   └→ storage/
 ```
 
 - 页面通过业务方法处理交互，简单查询可直接调用领域 API。接口路径、请求字段和鉴权由 API 层维护。
 - `services/` 处理多步骤流程、会话生命周期、缓存和实时通知。
-- `models/` 定义传输与展示用的数据结构。
+- `models/` 定义传输与展示用的数据结构，可由 API、服务、存储与界面共用。
+- `storage/` 封装本地数据读写。`StorageInitializer.init()` 打开共享的 Hive Box，再恢复隐藏记录。旧版主题模式与账号共用 `account`，评论草稿与评论共用 `comments`。
+- 消息页使用 `DmService` 校验当前账号并协调 `MessageSyncService` 和 `MessageStorage`。`DmApi` 和 `SystemApi` 只发送绑定到该会话的 HTTP 请求。
 - **theme/** 提供颜色和尺寸常量，被 pages 和 widgets 消费。
 
 ## 命名规范
@@ -81,8 +88,10 @@ pages/ → services/ → api/ → api/core/
 | 通用组件 | `app_<name>.dart` | `app_app_bar.dart`、`app_toast.dart` |
 | 领域组件 | `<domain>.dart` | `post_card.dart`、`device_card.dart` |
 | 页面 | `<feature>_page.dart` | `square_page.dart`、`user_page.dart` |
-| 模型 | `<entity>.dart` | `post.dart`、`session.dart` |
-| 服务 | `<name>_service.dart` 或 `<name>.dart` | `session_service.dart`、`phone_flow.dart` |
+| 模型 | `<entity>.model.dart` | `post.model.dart`、`session.model.dart` |
+| 服务 | `<name>.service.dart` | `session.service.dart`、`phone_auth.service.dart` |
+| 接口 | `<name>.api.dart` | `phone.api.dart`、`posts.api.dart` |
+| 存储 | `<name>.storage.dart` | `account.storage.dart`、`draft.storage.dart` |
 | 主题 | `<feature>_theme.dart` | `post_card_theme.dart` |
 
 ### 类与变量
@@ -198,7 +207,7 @@ class SomeResult {
   factory SomeResult.fromJson(Map<String, dynamic> json) {
     return SomeResult(
       name: json['name'] as String? ?? '',
-      createdAt: TimezoneService.parseServerDateTime(json['created_at']),
+      createdAt: ServerTime.parse(json['created_at']),
     );
   }
 }
@@ -206,12 +215,12 @@ class SomeResult {
 
 - 不可变：所有字段 `final`，构造 `const`
 - 防御性解析：nullable cast + `??` 默认值
-- 日期字段统一用 `TimezoneService.parseServerDateTime()` 解析（**不要用** `DateTime.tryParse`）
+- 日期字段统一用 `ServerTime.parse()` 解析（**不要用** `DateTime.tryParse`）
 - `fromJson` 是 `factory`，不是普通构造
 
 ### 接口调用
 
-可以通过 `package:treehole/api/endpoints.dart` 一次导入所有领域接口，也可以单独导入 `api/user/phone_api.dart` 等文件。页面无需导入 Dio。
+可以通过 `package:treehole/api/endpoints.dart` 一次导入所有领域接口，也可以单独导入 `api/user/phone.api.dart` 等文件。页面无需导入 Dio。
 
 ```dart
 final result = await PhoneApi.sendSms(flowId: flowId, phone: phone);
@@ -226,7 +235,7 @@ if (result.sent) startCountdown(result.cooldownSeconds);
 
 - 主题文件使用小写下划线，类名使用同名的大驼峰写法，如 `post/post_card_theme.dart` 对应 `PostCardTheme`。
 - 组件参数使用具名 Record，按 `主题类.组件.属性` 取值。单个常量或编译期需要的值可直接放在主题类上。
-- 全局颜色入口保留为 `common/app_colors.dart` 中的 `AppColors`。审核反馈文案维护在 `lib/services/moderation_feedback.dart`。
+- 全局颜色入口保留为 `common/app_colors.dart` 中的 `AppColors`。审核反馈文案维护在 `lib/services/post/moderation_feedback.dart`。
 
 ### 主题消费
 
@@ -283,9 +292,11 @@ appNavigatorKey.currentState?.push(topDownRoute(TargetPage()));
 // main.dart
 WidgetsFlutterBinding.ensureInitialized();
 await Hive.initFlutter();
-await PostStorage.init();
-StartupPosts.start();
-await Future.wait([SessionService.instance.init(), TimezoneService.init()]);
+final storage = StorageInitializer.init();
+final timezone = TimezoneService.init();
+await storage;
+PostPreloadService.start();
+await Future.wait([SessionService.instance.init(), timezone]);
 runApp(TreeholeApp(key: appKey));
 ```
 
@@ -297,7 +308,7 @@ runApp(TreeholeApp(key: appKey));
 
 ### 会话和鉴权
 
-登录和注册共用 `PhoneFlow`，验证码通过后才决定是否需要昵称。新会话通过安全存储保存。升级时旧令牌无法换取新版会话，需要重新验证手机号。已保存的新账号可在切换时各自续期。
+登录和注册共用 `PhoneAuthService`，验证码通过后才决定是否需要昵称。新会话通过安全存储保存。升级时旧令牌无法换取新版会话，需要重新验证手机号。已保存的新账号可在切换时各自续期。
 
 `ApiConfig` 支持通过 `--dart-define=API_ORIGIN=https://example.org` 和 `--dart-define=MEDIA_BASE=https://example.org/upload` 切换环境。使用不同后端时应隔离本地数据。HTTP 使用 Bearer，Socket.IO 仍在握手中传递会话。刷新时合并同一会话的并发请求，只在服务端明确返回 401 `SESSION_INVALID` 时重试原请求一次。网络错误不会触发写请求重放。
 
@@ -312,9 +323,10 @@ runApp(TreeholeApp(key: appKey));
 
 | 数据类型 | 存储位置 | 封装 |
 |---------|---------|------|
-| 安装 ID、各账号的会话与长期凭证 | FlutterSecureStorage | `DeviceCredentialStore` |
-| 帖子缓存、评论、搜索历史和用户偏好 | Hive | `PostStorage` |
-| 消息缓存 | 按用户 ID 隔离的加密 Hive | `MessageCache` |
+| 安装 ID、各账号的会话与长期凭证 | FlutterSecureStorage | `CredentialStorage` |
+| 帖子、评论、草稿与缩略图 | Hive 和文件 | `PostStorage`、`DraftStorage`、`ImageStorage` |
+| 账号、偏好、搜索历史与版本 | Hive | `AccountStorage`、`SettingsStorage`、`SearchStorage`、`VersionStorage` |
+| 消息缓存 | 按用户 ID 隔离的加密 Hive | `MessageStorage` |
 
 ### 设备绑定模型
 

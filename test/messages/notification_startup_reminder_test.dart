@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
-import 'package:treehole/services/messages/dm_notifications.dart';
+import 'package:treehole/services/messages/dm_notification.service.dart';
 
 void main() {
   late Directory temporaryDirectory;
@@ -20,18 +20,18 @@ void main() {
   });
 
   test('startup reminder is consumed before any user decision', () async {
-    expect(await DmNotifications.consumeStartupReminder(), isTrue);
+    expect(await DmNotificationService.consumeStartupReminder(), isTrue);
     // Dismissing the dialog does not call requestPermission or set requested.
     expect(Hive.box('dm_notification_preferences').get('requested'), isNull);
-    expect(await DmNotifications.consumeStartupReminder(), isFalse);
+    expect(await DmNotificationService.consumeStartupReminder(), isFalse);
   });
 
   test('second launch stays silent after preferences are reopened', () async {
-    expect(await DmNotifications.consumeStartupReminder(), isTrue);
+    expect(await DmNotificationService.consumeStartupReminder(), isTrue);
     await Hive.close();
     Hive.init(temporaryDirectory.path);
 
-    expect(await DmNotifications.consumeStartupReminder(), isFalse);
+    expect(await DmNotificationService.consumeStartupReminder(), isFalse);
   });
 
   test(
@@ -40,10 +40,10 @@ void main() {
       final box = await Hive.openBox('dm_notification_preferences');
       await box.put('requested', true);
 
-      expect(await DmNotifications.consumeStartupReminder(), isFalse);
+      expect(await DmNotificationService.consumeStartupReminder(), isFalse);
       await Hive.close();
       Hive.init(temporaryDirectory.path);
-      expect(await DmNotifications.consumeStartupReminder(), isFalse);
+      expect(await DmNotificationService.consumeStartupReminder(), isFalse);
     },
   );
 }

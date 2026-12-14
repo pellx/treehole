@@ -1,24 +1,30 @@
 import 'dart:async';
 import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import '../../models/post.dart';
-import '../../models/comment.dart';
-import '../../theme/common/layout_theme.dart';
-import '../../theme/post/post_card_theme.dart';
-import '../../theme/common/app_colors.dart';
-import '../../services/storage.dart';
-import '../../services/timezone_service.dart';
-import '../../api/files/file_api.dart';
-import '../../api/posts/posts_api.dart';
-import '../../services/post_service.dart';
-import '../../services/account/device_credential_store.dart';
-import '../../services/account/session_service.dart';
-import '../../api/messages/dm_api.dart';
+
+import '../../api/posts/posts.api.dart';
+import '../../models/files/thumbnail.model.dart';
+import '../../models/post/comment.model.dart';
+import '../../models/post/post.model.dart';
 import '../../pages/account/register_page.dart';
 import '../../pages/messages/dm_chat_page.dart';
 import '../../pages/settings/settings_navigation.dart';
+import '../../services/account/session.service.dart';
+import '../../services/files/thumbnail.service.dart';
+import '../../services/messages/dm.service.dart';
+import '../../services/post/post.service.dart';
+import '../../services/timezone.service.dart';
+import '../../storage/account.storage.dart';
+import '../../storage/credential.storage.dart';
+import '../../storage/draft.storage.dart';
+import '../../storage/image.storage.dart';
+import '../../storage/post.storage.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/common/layout_theme.dart';
+import '../../theme/post/post_card_theme.dart';
 import '../app_bottom_sheet.dart';
 import '../app_toast.dart';
 import 'image_overlay.dart';
@@ -48,17 +54,17 @@ class _PostCardState extends State<PostCard> {
   Future<void> _messageAuthor() async {
     if (_openingDm) return;
     _openingDm = true;
-    DmApi? api;
+    DmService? api;
     try {
       try {
-        api = await DmApi.open();
+        api = await DmService.open();
       } on DmException catch (error) {
         if (!error.requiresLogin || !mounted) rethrow;
         await Navigator.of(
           context,
         ).push(MaterialPageRoute(builder: (_) => const RegisterPage()));
         if (!mounted) return;
-        api = await DmApi.open();
+        api = await DmService.open();
       }
       final result = await api.fromPost(widget.post.id);
       if (!mounted) return;
@@ -135,7 +141,7 @@ class _PostCardState extends State<PostCard> {
     }
 
     // 保存草稿
-    PostStorage.saveCommentDraft(widget.post.id, _commentController.text);
+    DraftStorage.saveCommentDraft(widget.post.id, _commentController.text);
 
     if (text.isEmpty) {
       if (_commentMultiLine || needsRebuild) {
@@ -382,7 +388,7 @@ class _PostCardState extends State<PostCard> {
 
     final thumbs = <Uint8List?>[];
     for (final img in images) {
-      thumbs.add(PostStorage.getThumbnail(img.fileName)?.bytes);
+      thumbs.add(ImageStorage.getThumbnail(img.fileName)?.bytes);
     }
 
     final overlay = Overlay.of(context);
@@ -768,7 +774,7 @@ class _PostCardState extends State<PostCard> {
                                   onSubmitted: (_) => _submitComment(),
                                 ),
                               ),
-                              if (!PostStorage.isRegistered())
+                              if (!AccountStorage.isRegistered())
                                 Positioned.fill(
                                   child: GestureDetector(
                                     onTap: () async {
@@ -924,7 +930,7 @@ class _PostCardState extends State<PostCard> {
       );
       if (!mounted) return;
       _commentController.clear();
-      PostStorage.clearCommentDraft(widget.post.id);
+      DraftStorage.clearCommentDraft(widget.post.id);
       PostStorage.saveComment(result);
       widget.onCommentCreated?.call(result);
       _dismissCommentOverlay();
@@ -1216,7 +1222,7 @@ class _PostCardState extends State<PostCard> {
         }
         return;
       }
-      final sid = await DeviceCredentialStore.getSessionId();
+      final sid = await CredentialStorage.getSessionId();
       if (!mounted || sid == null) return;
       final reason = await showDialog<String>(
         context: context,
@@ -1310,7 +1316,7 @@ class _PostCardState extends State<PostCard> {
     _commentOverlay = OverlayEntry(builder: (_) => _buildCommentOverlay());
     overlay.insert(_commentOverlay!);
     // 恢复草稿
-    final draft = PostStorage.getCommentDraft(widget.post.id);
+    final draft = DraftStorage.getCommentDraft(widget.post.id);
     if (draft != null && draft.isNotEmpty) {
       _commentController.text = draft;
     }
@@ -1622,7 +1628,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       _calcDisplaySizeFromApi();
       return;
     }
-    final data = PostStorage.getThumbnail(widget.fileName);
+    final data = ImageStorage.getThumbnail(widget.fileName);
     if (data != null) _calcDisplaySize(data);
   }
 
@@ -1649,19 +1655,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
   }
 
   Future<void> _load() async {
-    final cached = PostStorage.getThumbnail(widget.fileName);
-    if (cached != null) {
-      _calcDisplaySize(cached);
-      setState(() {
-        _bytes = cached.bytes;
-        _loading = false;
-      });
-      return;
-    }
-    final downloaded = await FileApi.downloadThumbnail(widget.fileName);
-    if (downloaded != null) {
-      await PostStorage.saveThumbnail(widget.fileName, downloaded);
-    }
+    final downloaded = await ThumbnailService.load(widget.fileName);
     if (!mounted) return;
     if (downloaded != null) {
       _calcDisplaySize(downloaded);

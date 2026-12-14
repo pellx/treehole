@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:treehole/pages/messages/dm_mock_chat_page.dart';
-import 'package:treehole/services/messages/dm_mock_data.dart';
+import 'package:treehole/debug/messages/dm_mock_chat_page.dart';
+import 'package:treehole/debug/messages/dm_mock_data.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 
 Widget _wrap(Widget child) => MaterialApp(

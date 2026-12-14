@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../api/user/device_api.dart';
-import '../../services/account/session_service.dart';
+
+import '../../api/user/device.api.dart';
+import '../../models/account/device.model.dart';
+import '../../services/account/session.service.dart';
 import '../../widgets/account/device_card.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_toast.dart';

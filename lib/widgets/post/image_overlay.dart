@@ -1,17 +1,19 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
-import 'package:gal/gal.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:path_provider/path_provider.dart';
-import '../../api/files/file_api.dart';
-import '../../models/post.dart';
-import '../../services/storage.dart';
-import '../../theme/post/image_overlay_theme.dart';
+
+import '../../api/files/file.api.dart';
+import '../../models/post/post.model.dart';
+import '../../storage/image.storage.dart';
 import '../../theme/common/app_colors.dart';
+import '../../theme/post/image_overlay_theme.dart';
 import '../page_physics.dart';
 
 class ImageOverlay extends StatefulWidget {
@@ -173,7 +175,7 @@ class _ImageOverlayState extends State<ImageOverlay>
 
     final fileName = widget.images[index].fileName;
 
-    PostStorage.getPng(fileName).then((cached) {
+    ImageStorage.getPng(fileName).then((cached) {
       if (!mounted) {
         _loading.remove(index);
         return;
@@ -191,7 +193,7 @@ class _ImageOverlayState extends State<ImageOverlay>
         }
         _loading.remove(index);
         if (bytes != null) {
-          PostStorage.savePng(fileName, bytes);
+          ImageStorage.savePng(fileName, bytes);
           _startPngFade(index, bytes);
         }
       });

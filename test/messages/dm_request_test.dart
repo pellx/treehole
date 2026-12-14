@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:treehole/pages/messages/dm_chat_page.dart';
-import 'package:treehole/api/messages/dm_api.dart';
+import 'package:treehole/services/messages/dm.service.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 import 'package:treehole/widgets/messages/dm_conversation_tile.dart';
 
 /// 只覆盖私信请求状态：pending 时禁止发送，接受后恢复输入框。
-class _RequestApi implements DmApi {
+class _RequestApi implements DmService {
   String status;
   final bool requester;
   final actions = <String>[];

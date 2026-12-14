@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import '../../services/timezone_service.dart';
+
+import '../../models/messages/conversation.model.dart';
+import '../../services/timezone.service.dart';
 import '../../theme/common/app_colors.dart';
 import '../../theme/messages/dm_theme.dart';
 import '../../theme/messages/messages_theme.dart';
@@ -74,31 +76,26 @@ class DmConversationTile extends StatelessWidget {
     final secondary = dark
         ? MessagesTheme.palette.secondaryDark
         : MessagesTheme.palette.secondaryLight;
-    final peer = conversation['peer'] as Map?;
-    final displayName = (peer?['user_display_id'] as String?)?.trim();
+    final row = Conversation(conversation);
+    final displayName = row.displayName?.trim();
     final name = displayName == null || displayName.isEmpty
-        ? '用户 #${conversation['peer_user_id']}'
+        ? '用户 #${row.peerId}'
         : displayName;
-    final lastMessage = conversation['last_message'] as Map?;
-    final content = (lastMessage?['content'] as String?)
-        ?.replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    final status = conversation['status'] as String? ?? 'accepted';
+    final content = row.lastContent?.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final status = row.status;
     final pending = status == 'pending';
     final rejected = status == 'rejected';
-    final requester = conversation['is_requester'] == true;
+    final requester = row.requester;
     final stateText = pending
         ? (requester ? '已发送私信请求，等待对方接受' : '请求与你私信')
         : rejected
         ? (requester ? '对方已拒绝你的私信请求' : '你已拒绝该私信请求')
         : null;
     final preview = stateText ?? content ?? '';
-    final time = lastMessage == null
-        ? '无历史消息'
-        : _time(lastMessage['created_at'] as String?);
-    final count = conversation['unread_count'] as int? ?? 0;
-    final muted = conversation['muted'] == true;
-    final pinned = conversation['pinned'] == true;
+    final time = !row.hasLastMessage ? '无历史消息' : _time(row.lastCreatedAt);
+    final count = row.unreadCount;
+    final muted = row.muted;
+    final pinned = row.pinned;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -128,9 +125,9 @@ class DmConversationTile extends StatelessWidget {
                       : CrossAxisAlignment.center,
                   children: [
                     UserAvatar(
-                      url: peer?['avatar_url'] as String?,
+                      url: row.avatarUrl,
                       // 仅消息模块测试数据会带 avatar_asset，正式数据为 null。
-                      assetPath: peer?['avatar_asset'] as String?,
+                      assetPath: row.avatarAsset,
                       radius: DmTheme.avatar.size / 2,
                       backgroundColor: theme.colorScheme.surface,
                     ),
@@ -163,15 +160,12 @@ class DmConversationTile extends StatelessWidget {
                                 ),
                               ),
                               if (pending) ...[
-                                const SizedBox(
-                                  width: DmTheme.requestTagGap,
-                                ),
+                                const SizedBox(width: DmTheme.requestTagGap),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal:
                                         DmTheme.requestTagHorizontalPadding,
-                                    vertical:
-                                        DmTheme.requestTagVerticalPadding,
+                                    vertical: DmTheme.requestTagVerticalPadding,
                                   ),
                                   decoration: BoxDecoration(
                                     color: theme.colorScheme.primary.withValues(
@@ -225,17 +219,18 @@ class DmConversationTile extends StatelessWidget {
                                       softWrap: false,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: DmTheme.summary.previewFontSize,
+                                        fontSize:
+                                            DmTheme.summary.previewFontSize,
                                         color: secondary,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                              if (pending && !requester && onAccept != null) ...[
-                                const SizedBox(
-                                  width: DmTheme.requestButtonGap,
-                                ),
+                              if (pending &&
+                                  !requester &&
+                                  onAccept != null) ...[
+                                const SizedBox(width: DmTheme.requestButtonGap),
                                 _requestButton(context, '拒绝', onReject, false),
                                 _requestButton(context, '同意', onAccept, true),
                               ],
@@ -254,13 +249,13 @@ class DmConversationTile extends StatelessWidget {
                                   child: Badge(
                                     smallSize: MessagesTheme.unread.dotSize,
                                     largeSize: MessagesTheme.unread.badgeSize,
-                                    backgroundColor:
-                                        MessagesTheme.unread.color,
+                                    backgroundColor: MessagesTheme.unread.color,
                                     textColor: Colors.white,
                                     textStyle: TextStyle(
                                       fontFamily:
                                           theme.textTheme.bodySmall?.fontFamily,
-                                      fontSize: MessagesTheme.unread.badgeFontSize,
+                                      fontSize:
+                                          MessagesTheme.unread.badgeFontSize,
                                     ),
                                     label: muted
                                         ? null
@@ -280,9 +275,7 @@ class DmConversationTile extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: EdgeInsets.only(
-            left: DmTheme.dividerIndent,
-          ),
+          padding: EdgeInsets.only(left: DmTheme.dividerIndent),
           child: Divider(
             height: DmTheme.divider.height,
             thickness: DmTheme.divider.thickness,

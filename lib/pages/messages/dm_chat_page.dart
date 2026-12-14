@@ -1,18 +1,21 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
-import '../../api/messages/dm_api.dart';
-import '../../services/messages/dm_inbox.dart';
-import '../../services/messages/dm_notifications.dart';
-import '../../services/realtime_service.dart';
+
+import '../../models/messages/message.model.dart';
+import '../../services/messages/dm.service.dart';
+import '../../services/messages/dm_inbox.service.dart';
+import '../../services/messages/dm_notification.service.dart';
+import '../../services/realtime.service.dart';
 import '../../theme/messages/dm_theme.dart';
-import '../../widgets/app_app_bar.dart';
-import '../../widgets/app_toast.dart';
 import '../../widgets/account/user_avatar.dart';
+import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_confirm_dialog.dart';
+import '../../widgets/app_toast.dart';
 
 class DmChatPage extends StatefulWidget {
-  final DmApi api;
+  final DmService api;
   final int conversationId;
   final int peerId;
   final int userId;
@@ -139,7 +142,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
       if (mounted) setState(() => _responding = false);
     }
     await _load(silent: true);
-    unawaited(DmInbox.refresh());
+    unawaited(DmInboxService.refresh());
   }
 
   bool _refreshPending = false;
@@ -150,7 +153,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    DmInbox.visibleConversationId = widget.conversationId;
+    DmInboxService.visibleConversationId = widget.conversationId;
     _scroll.addListener(_markVisibleRead);
     WidgetsBinding.instance.addObserver(this);
     _realtimeSubscription = RealtimeService.instance.dmEvents.listen((event) {
@@ -200,8 +203,8 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
       await widget.api.markRead(widget.conversationId, seq);
       if (seq > _lastRead) _lastRead = seq;
       saved = true;
-      unawaited(DmInbox.refresh());
-      unawaited(DmNotifications.cancel(widget.conversationId));
+      unawaited(DmInboxService.refresh());
+      unawaited(DmNotificationService.cancel(widget.conversationId));
     } catch (_) {
       // Reconnect or the next visible refresh retries the cursor.
     } finally {
@@ -385,8 +388,8 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     _banExpiry?.cancel();
     _realtimeSubscription?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    if (DmInbox.visibleConversationId == widget.conversationId) {
-      DmInbox.visibleConversationId = null;
+    if (DmInboxService.visibleConversationId == widget.conversationId) {
+      DmInboxService.visibleConversationId = null;
     }
     _input.dispose();
     _scroll.dispose();
@@ -411,9 +414,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
       ),
       padding: const EdgeInsets.all(DmTheme.bannerPadding),
       decoration: BoxDecoration(
-        color: colors.primary.withValues(
-          alpha: DmTheme.banner.backgroundAlpha,
-        ),
+        color: colors.primary.withValues(alpha: DmTheme.banner.backgroundAlpha),
         borderRadius: BorderRadius.circular(DmTheme.banner.radius),
       ),
       child: Column(
@@ -438,9 +439,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                         : () => _respondRequest(false),
                     child: const Text(
                       '拒绝',
-                      style: TextStyle(
-                        fontSize: DmTheme.bannerButtonFontSize,
-                      ),
+                      style: TextStyle(fontSize: DmTheme.bannerButtonFontSize),
                     ),
                   ),
                 ),
@@ -451,9 +450,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                     onPressed: _responding ? null : () => _respondRequest(true),
                     child: const Text(
                       '同意',
-                      style: TextStyle(
-                        fontSize: DmTheme.bannerButtonFontSize,
-                      ),
+                      style: TextStyle(fontSize: DmTheme.bannerButtonFontSize),
                     ),
                   ),
                 ),
@@ -517,9 +514,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                   : ListView.builder(
                       controller: _scroll,
                       reverse: true,
-                      padding: const EdgeInsets.all(
-                        DmTheme.messageListPadding,
-                      ),
+                      padding: const EdgeInsets.all(DmTheme.messageListPadding),
                       itemCount:
                           visibleMessages.length + (_next == null ? 0 : 1),
                       itemBuilder: (context, index) {
@@ -536,10 +531,10 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                             ),
                           );
                         }
-                        final item = visibleMessages[index];
-                        final mine = item['sender_id'] == widget.userId;
+                        final item = DmMessage(visibleMessages[index]);
+                        final mine = item.senderId == widget.userId;
                         final date = DateTime.tryParse(
-                          item['created_at'] as String? ?? '',
+                          item.createdAt ?? '',
                         )?.toLocal();
                         final time = date == null
                             ? ''
@@ -582,25 +577,22 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                                   radius: DmTheme.bubble.avatarRadius,
                                   backgroundColor: colors.surface,
                                 ),
-                                const SizedBox(
-                                  height: DmTheme.bubbleAvatarGap,
-                                ),
+                                const SizedBox(height: DmTheme.bubbleAvatarGap),
                                 Text(
-                                  item['content'] as String,
+                                  item.content,
                                   style: TextStyle(
                                     color: colors.onSurface,
-                                    fontSize: DmTheme.bubble.messageTextFontSize,
+                                    fontSize:
+                                        DmTheme.bubble.messageTextFontSize,
                                   ),
                                 ),
-                                const SizedBox(
-                                  height: DmTheme.bubbleTimeGap,
-                                ),
-                                if (item['local_status'] == 'failed')
+                                const SizedBox(height: DmTheme.bubbleTimeGap),
+                                if (item.failed)
                                   Align(
                                     alignment: Alignment.centerRight,
                                     child: IconButton(
                                       tooltip:
-                                          '${item['local_error'] ?? '发送失败'}；点击重试，或在输入框修改',
+                                          '${item.localError ?? '发送失败'}；点击重试，或在输入框修改',
                                       icon: Icon(
                                         Icons.error_outline,
                                         color: colors.error,
@@ -609,13 +601,10 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                                       onPressed: _sending || _busy || !_canSend
                                           ? null
                                           : () {
-                                              _input.text =
-                                                  item['content'] as String;
-                                              _pendingText =
-                                                  item['content'] as String;
+                                              _input.text = item.content;
+                                              _pendingText = item.content;
                                               _pendingKey =
-                                                  item['client_message_id']
-                                                      as String;
+                                                  item.clientMessageId;
                                               _send();
                                             },
                                     ),

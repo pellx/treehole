@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../theme/common/app_colors.dart';
+import '../../services/timezone.service.dart';
 import '../../theme/account/account_theme.dart';
-import '../../services/timezone_service.dart';
+import '../../theme/common/app_colors.dart';
 
 class DeviceCardData {
   final String displayName;

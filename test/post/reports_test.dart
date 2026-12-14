@@ -1,25 +1,28 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:treehole/models/post.dart';
-import 'package:treehole/models/comment.dart';
-import '../support/api_mock.dart';
-import 'package:treehole/services/post_service.dart';
-import 'package:treehole/services/storage.dart';
+import 'package:treehole/models/post/comment.model.dart';
+import 'package:treehole/models/post/post.model.dart';
+import 'package:treehole/services/post/post.service.dart';
+import 'package:treehole/storage/post.storage.dart';
+import 'package:treehole/storage/storage_initializer.dart';
 import 'package:treehole/theme/common/app_colors.dart';
 import 'package:treehole/widgets/post/post_card.dart';
+
+import '../support/api_mock.dart';
 
 void main() {
   late Directory directory;
   setUpAll(() async {
     directory = await Directory.systemTemp.createTemp('treehole_reports_test');
     Hive.init(directory.path);
-    await PostStorage.init();
+    await StorageInitializer.init();
   });
   tearDownAll(() async {
     await Hive.close();
@@ -50,7 +53,7 @@ void main() {
       expect(PostStorage.getCachedIds(), isNot(contains(100)));
       expect(PostStorage.getCachedCommentIds(), isNot(contains(200)));
       await Hive.close();
-      await PostStorage.init();
+      await StorageInitializer.init();
       expect(PostStorage.isPostHidden(100), isTrue);
       expect(PostStorage.getPost(100), isNull);
     },

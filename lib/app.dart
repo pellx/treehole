@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'pages/main_shell.dart';
 import 'app_navigator.dart';
-import 'services/account/session_service.dart';
-import 'services/storage.dart';
+import 'pages/main_shell.dart';
+import 'services/account/session.service.dart';
+import 'storage/settings.storage.dart';
 import 'theme/common/app_colors.dart';
 
 final GlobalKey<TreeholeAppState> appKey = GlobalKey<TreeholeAppState>();
@@ -18,7 +18,7 @@ class TreeholeApp extends StatefulWidget {
 
   static void setThemeMode(ThemeMode mode) {
     _themeMode = mode;
-    PostStorage.saveThemeMode(mode);
+    SettingsStorage.saveThemeMode(mode);
     appKey.currentState?.refresh();
   }
 
@@ -32,7 +32,7 @@ class TreeholeAppState extends State<TreeholeApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    _themeMode = PostStorage.getThemeMode();
+    _themeMode = SettingsStorage.getThemeMode();
     WidgetsBinding.instance.addObserver(this);
     _ensureSession();
   }
