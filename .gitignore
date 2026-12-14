@@ -56,18 +56,6 @@ app.*.map.json
 /android/local.properties
 /android/key.properties
 
-# Web
-/web/build/
-
-# macOS
-/macos/Pods/
-
-# Windows
-/windows/flutter/
-
-# Linux
-/linux/flutter/
-
 # Hive local storage (generated at runtime)
 *.hive
 *.lock

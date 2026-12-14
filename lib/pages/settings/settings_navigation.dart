@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../theme/app_dimens.dart';
+import '../../theme/common/layout_theme.dart';
 import '../../widgets/app_app_bar.dart';
 
 void navigateToSubPage(BuildContext context, String title, Widget body) {
@@ -31,7 +31,7 @@ Route<T> topDownRoute<T>(Widget page) {
           .animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
       child: child,
     ),
-    transitionDuration: Duration(milliseconds: AppDimens.drawerAnimMs),
+    transitionDuration: Duration(milliseconds: LayoutTheme.drawer.animMs),
   );
 }
 
@@ -43,7 +43,7 @@ Route<T> bottomUpRoute<T>(Widget page) {
           .animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
       child: child,
     ),
-    transitionDuration: Duration(milliseconds: AppDimens.drawerAnimMs),
+    transitionDuration: Duration(milliseconds: LayoutTheme.drawer.animMs),
   );
 }
 
@@ -72,6 +72,6 @@ void navigateToSettingsPage(BuildContext context, String title, Widget body) {
               CurvedAnimation(parent: animation, curve: Curves.easeOut)),
       child: child,
     ),
-    transitionDuration: Duration(milliseconds: AppDimens.drawerAnimMs),
+    transitionDuration: Duration(milliseconds: LayoutTheme.drawer.animMs),
   ));
 }

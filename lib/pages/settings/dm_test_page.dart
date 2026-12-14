@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/app_tab_request.dart';
-import '../../services/dm_mock_data.dart';
+import '../../services/messages/dm_mock_data.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_toast.dart';
 import '../messages/dm_mock_chat_page.dart';

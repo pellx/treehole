@@ -2,24 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../config/local.dart';
-import '../../services/api.dart';
-import '../../services/captcha_service.dart';
+import '../../api/core/api_exception.dart';
+import '../../services/account/captcha_service.dart';
 
 /// 阿里云验证码（一点即过/滑块/拼图）内嵌视图。
 ///
-/// 嵌在注册页「通过一些测试」阶段的页面元素流上，与图片/文字共用同一套
-/// 中心偏移定位。WebView 背景透明（控制器背景 + HTML body 均透明，
-/// Android 默认 TLHC 渲染支持透明合成），页面上只露出验证控件本身。
-/// 用户完成真实交互后经 [verifyHandler] 即时调服务端二次校验
-/// （VerifyIntelligentCaptcha），通过拿到 Redis 凭证后经 [onVerified]
-/// 回传；失败在原位展示原因（服务端已映射为带错误码的中文），可重试——
-/// 整页重载以规避 SDK「只能初始化一次」。
+/// 通过人机验证后，由调用方创建手机号验证流程。
 class CaptchaView extends StatefulWidget {
-  /// 即时校验：验证码脚本回调的 captchaVerifyParam 原样提交服务端，
-  /// 返回 Redis 凭证 ticket；失败返回 null（ApiService.lastError 有原因）
+  /// 创建本次手机号验证流程。
   final Future<String?> Function(String captchaVerifyParam) verifyHandler;
 
-  /// 校验通过回调，参数为服务端签发的凭证 ticket
+  /// 校验通过回调，参数为服务端签发的 flow_id
   final ValueChanged<String> onVerified;
 
   /// 视图高度：需容纳挑战面板（拼图/滑块）在验证条下方展开
@@ -58,41 +51,45 @@ class _CaptchaViewState extends State<CaptchaView> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.transparent)
       ..addJavaScriptChannel('CaptchaChannel', onMessageReceived: _onMessage)
-      ..setNavigationDelegate(NavigationDelegate(
-        onPageFinished: (_) async {
-          // 校验页面脚本可用：托管页被 CSP 拦截时内联脚本不执行、也无资源
-          // 错误事件，须主动探测。不可用则回退内联 HTML（loadHtmlString
-          // 非 HTTP 响应、不受 CSP 限制，内容与托管页一致）
-          var scriptOk = false;
-          try {
-            final result = await controller
-                .runJavaScriptReturningResult(
-                    'typeof window.__renderCaptcha === "function"');
-            scriptOk = result.toString() == 'true';
-          } catch (_) {}
-          if (!scriptOk && _useHostedPage) {
-            debugPrint('[CaptchaView] 托管页脚本不可用（CSP?），回退内联 HTML');
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (_) async {
+            // 校验页面脚本可用：托管页被 CSP 拦截时内联脚本不执行、也无资源
+            // 错误事件，须主动探测。不可用则回退内联 HTML（loadHtmlString
+            // 非 HTTP 响应、不受 CSP 限制，内容与托管页一致）
+            var scriptOk = false;
+            try {
+              final result = await controller.runJavaScriptReturningResult(
+                'typeof window.__renderCaptcha === "function"',
+              );
+              scriptOk = result.toString() == 'true';
+            } catch (_) {}
+            if (!scriptOk && _useHostedPage) {
+              debugPrint('[CaptchaView] 托管页脚本不可用（CSP?），回退内联 HTML');
+              if (!mounted) return;
+              setState(() => _useHostedPage = false);
+              _loadPage();
+              return;
+            }
             if (!mounted) return;
-            setState(() => _useHostedPage = false);
-            _loadPage();
-            return;
-          }
-          if (!mounted) return;
-          try {
-            await controller.runJavaScript('window.__renderCaptcha()');
-          } catch (e) {
-            debugPrint('[CaptchaView] render call failed: $e');
-          }
-        },
-        onWebResourceError: (err) {
-          debugPrint('[CaptchaView] Resource error: '
-              '${err.errorType} — ${err.description}');
-          if (err.isForMainFrame == true && _useHostedPage && mounted) {
-            setState(() => _useHostedPage = false);
-            _loadPage();
-          }
-        },
-      ));
+            try {
+              await controller.runJavaScript('window.__renderCaptcha()');
+            } catch (e) {
+              debugPrint('[CaptchaView] render call failed: $e');
+            }
+          },
+          onWebResourceError: (err) {
+            debugPrint(
+              '[CaptchaView] Resource error: '
+              '${err.errorType} — ${err.description}',
+            );
+            if (err.isForMainFrame == true && _useHostedPage && mounted) {
+              setState(() => _useHostedPage = false);
+              _loadPage();
+            }
+          },
+        ),
+      );
     if (_useHostedPage) {
       // 官方建议验证码页面禁用缓存，确保可及时获取最新验证码
       controller.loadRequest(
@@ -112,15 +109,25 @@ class _CaptchaViewState extends State<CaptchaView> {
       if (_verifying) return; // SDK 重复回调防护
       _verifying = true;
       debugPrint(
-          '[CaptchaView] 验证通过，即时二次校验中 token len=${parsed.token!.length}');
-      final ticket = await widget.verifyHandler(parsed.token!);
-      if (!mounted) return;
-      _verifying = false;
-      if (ticket != null) {
-        widget.onVerified(ticket);
+        '[CaptchaView] 验证通过，即时二次校验中 token len=${parsed.token!.length}',
+      );
+      String? flowId;
+      try {
+        flowId = await widget.verifyHandler(parsed.token!);
+      } catch (e) {
+        if (mounted) {
+          setState(() => _error = e is ApiException ? e.message : '验证失败，请重试');
+        }
+        _verifying = false;
         return;
       }
-      setState(() => _error = ApiService.lastError ?? '验证失败，请重试');
+      if (!mounted) return;
+      _verifying = false;
+      if (flowId != null) {
+        widget.onVerified(flowId);
+        return;
+      }
+      setState(() => _error = '验证失败，请重试');
       return;
     }
     if (parsed.message != null) {
@@ -139,8 +146,8 @@ class _CaptchaViewState extends State<CaptchaView> {
       child: _error != null
           ? _buildError(context)
           : _controller == null
-              ? const SizedBox.shrink()
-              : WebViewWidget(controller: _controller!),
+          ? const SizedBox.shrink()
+          : WebViewWidget(controller: _controller!),
     );
   }
 
@@ -151,11 +158,14 @@ class _CaptchaViewState extends State<CaptchaView> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Flexible(
-            child: Text(_error!,
-                style: TextStyle(
-                    fontSize: 13,
-                    color: onSurface.withValues(alpha: 0.7)),
-                textAlign: TextAlign.center),
+            child: Text(
+              _error!,
+              style: TextStyle(
+                fontSize: 13,
+                color: onSurface.withValues(alpha: 0.7),
+              ),
+              textAlign: TextAlign.center,
+            ),
           ),
           const SizedBox(width: 8),
           GestureDetector(
@@ -163,8 +173,11 @@ class _CaptchaViewState extends State<CaptchaView> {
             behavior: HitTestBehavior.opaque,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              child: Icon(Icons.refresh,
-                  size: 20, color: onSurface.withValues(alpha: 0.6)),
+              child: Icon(
+                Icons.refresh,
+                size: 20,
+                color: onSurface.withValues(alpha: 0.6),
+              ),
             ),
           ),
         ],

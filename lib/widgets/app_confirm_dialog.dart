@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_colors.dart';
-import '../theme/app_dimens_accent.dart';
+import '../theme/common/app_colors.dart';
+import '../theme/account/account_theme.dart';
 
 /// 通用确认弹窗，复用设置页「清除数据」的弹窗样式。
 ///
@@ -22,10 +22,10 @@ Future<bool?> showAppConfirmDialog(
     builder: (ctx) => Dialog(
       backgroundColor: colors.common.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AccentDimens.dialogRadius),
+        borderRadius: BorderRadius.circular(AccountTheme.dialog.radius),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(AccentDimens.dialogPadding),
+        padding: const EdgeInsets.all(AccountTheme.dialogPadding),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -34,9 +34,9 @@ Future<bool?> showAppConfirmDialog(
                 title,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: AccentDimens.dialogMessageFontSize,
+                  fontSize: AccountTheme.dialog.messageFontSize,
                   fontWeight: FontWeight.bold,
-                  height: AccentDimens.dialogMessageLineHeight,
+                  height: AccountTheme.dialog.messageLineHeight,
                   color: onSurface,
                 ),
               ),
@@ -46,45 +46,45 @@ Future<bool?> showAppConfirmDialog(
               message,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: AccentDimens.dialogMessageFontSize,
-                height: AccentDimens.dialogMessageLineHeight,
+                fontSize: AccountTheme.dialog.messageFontSize,
+                height: AccountTheme.dialog.messageLineHeight,
                 color: onSurface,
               ),
             ),
-            const SizedBox(height: AccentDimens.dialogActionsTopGap),
+            const SizedBox(height: AccountTheme.dialogActionsTopGap),
             Row(
               children: [
                 Expanded(
                   child: SizedBox(
-                    height: AccentDimens.dialogActionHeight,
+                    height: AccountTheme.dialog.actionHeight,
                     child: TextButton(
                       onPressed: () => Navigator.of(ctx).pop(false),
                       style: TextButton.styleFrom(
                         foregroundColor: onSurface.withValues(
-                          alpha: AccentDimens.dialogCancelTextAlpha,
+                          alpha: AccountTheme.dialog.cancelTextAlpha,
                         ),
                         minimumSize: Size.zero,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: AccentDimens.dialogActionHPadding,
+                          horizontal: AccountTheme.dialogActionHPadding,
                         ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(
-                            AccentDimens.dialogActionRadius,
+                            AccountTheme.dialog.actionRadius,
                           ),
                         ),
                         textStyle: const TextStyle(
-                          fontSize: AccentDimens.dialogActionFontSize,
+                          fontSize: AccountTheme.dialogActionFontSize,
                         ),
                       ),
                       child: Text(cancelText),
                     ),
                   ),
                 ),
-                const SizedBox(width: AccentDimens.dialogActionGap),
+                const SizedBox(width: AccountTheme.dialogActionGap),
                 Expanded(
                   child: SizedBox(
-                    height: AccentDimens.dialogActionHeight,
+                    height: AccountTheme.dialog.actionHeight,
                     child: ElevatedButton(
                       onPressed: () => Navigator.of(ctx).pop(true),
                       style: ElevatedButton.styleFrom(
@@ -94,15 +94,15 @@ Future<bool?> showAppConfirmDialog(
                         minimumSize: Size.zero,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: AccentDimens.dialogActionHPadding,
+                          horizontal: AccountTheme.dialogActionHPadding,
                         ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(
-                            AccentDimens.dialogActionRadius,
+                            AccountTheme.dialog.actionRadius,
                           ),
                         ),
                         textStyle: const TextStyle(
-                          fontSize: AccentDimens.dialogActionFontSize,
+                          fontSize: AccountTheme.dialogActionFontSize,
                         ),
                       ),
                       child: Text(confirmText),

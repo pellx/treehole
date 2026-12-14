@@ -1,13 +1,12 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'pages/main_shell.dart';
 import 'app_navigator.dart';
-import 'services/session_service.dart';
+import 'services/account/session_service.dart';
 import 'services/storage.dart';
-import 'theme/app_colors.dart';
+import 'theme/common/app_colors.dart';
 
 final GlobalKey<TreeholeAppState> appKey = GlobalKey<TreeholeAppState>();
 ThemeMode _themeMode = ThemeMode.system;
@@ -77,9 +76,7 @@ class TreeholeAppState extends State<TreeholeApp> with WidgetsBindingObserver {
         GlobalCupertinoLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
       ],
-      supportedLocales: const [
-        Locale('zh', 'CN'),
-      ],
+      supportedLocales: const [Locale('zh', 'CN')],
       theme: ThemeData.light().copyWith(
         scaffoldBackgroundColor: AppColors.commonLight.background,
         colorScheme: ColorScheme.light(

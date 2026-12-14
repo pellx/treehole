@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../../services/dm_api.dart';
-import '../../services/dm_inbox.dart';
+import '../../api/messages/dm_api.dart';
+import '../../services/messages/dm_inbox.dart';
 import '../../services/realtime_service.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_toast.dart';
@@ -82,10 +82,7 @@ class _SystemInboxPageState extends State<SystemInboxPage>
     try {
       if (_items.isEmpty) {
         try {
-          final cached = await widget.api.cached(
-            'system',
-            '?category=${widget.category}',
-          );
+          final cached = await widget.api.cachedInbox(widget.category);
           if (mounted && cached != null) {
             setState(() {
               _items
@@ -98,8 +95,9 @@ class _SystemInboxPageState extends State<SystemInboxPage>
           }
         } catch (_) {}
       }
-      final data = await widget.api.systemRequest(
-        '?category=${widget.category}${!reset && _next != null ? '&before_id=$_next' : ''}',
+      final data = await widget.api.inbox(
+        widget.category,
+        reset ? null : _next,
       );
       if (!mounted) return;
       setState(() {
@@ -218,9 +216,7 @@ class _SystemMessageDetailState extends State<_SystemMessageDetail> {
   StreamSubscription? _events;
   Future<void> _refresh() async {
     try {
-      final data = await widget.api.systemRequest(
-        '?category=${widget.category}',
-      );
+      final data = await widget.api.inbox(widget.category);
       final matches = (data['items'] as List)
           .cast<Map<String, dynamic>>()
           .where((row) => row['id'] == widget.item['id']);
@@ -249,7 +245,7 @@ class _SystemMessageDetailState extends State<_SystemMessageDetail> {
 
   Future<void> _read() async {
     try {
-      await widget.api.systemRequest('${widget.item['id']}/read', body: {});
+      await widget.api.readNotification(widget.item['id'] as int);
       await DmInbox.refresh();
     } catch (error) {
       if (mounted) showAppToast(context, message: '标记已读失败：$error');

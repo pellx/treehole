@@ -1,19 +1,19 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../services/dm_api.dart';
-import '../../services/account_display.dart';
-import '../../services/dm_notifications.dart';
-import '../../services/dm_inbox.dart';
-import '../../services/dm_mock_data.dart';
+import '../../api/messages/dm_api.dart';
+import '../../services/account/account_display.dart';
+import '../../services/messages/dm_notifications.dart';
+import '../../services/messages/dm_inbox.dart';
+import '../../services/messages/dm_mock_data.dart';
 import '../../services/realtime_service.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import '../../widgets/app_toast.dart';
-import '../../widgets/dm_conversation_tile.dart';
-import '../../widgets/message_inbox_shortcuts.dart';
-import '../../theme/app_dm_theme.dart';
-import '../../theme/app_messages_theme.dart';
+import '../../widgets/messages/dm_conversation_tile.dart';
+import '../../widgets/messages/message_inbox_shortcuts.dart';
+import '../../theme/messages/dm_theme.dart';
+import '../../theme/messages/messages_theme.dart';
 import '../account/register_page.dart';
 import 'dm_chat_page.dart';
 import 'dm_mock_chat_page.dart';
@@ -57,9 +57,7 @@ class _MessagesPageState extends State<MessagesPage>
   Future<void> _prefetchSystemInboxes(DmApi api) async {
     await Future.wait([
       for (final category in ['reply', 'announcement', 'moderation'])
-        api
-            .systemRequest('?category=$category')
-            .then((_) {}, onError: (Object _) {}),
+        api.inbox(category).then((_) {}, onError: (Object _) {}),
     ]);
   }
 
@@ -166,11 +164,11 @@ class _MessagesPageState extends State<MessagesPage>
         _api?.close();
         _api = null;
         final local = widget.api == null ? await DmApi.openLocal() : null;
-        final cachedAccount = local?.accountToken;
+        final cachedAccount = local?.accountKey;
         if (local != null) {
           try {
-            final cached = await local.cached('dm', 'conversations');
-            final summary = await local.cached('system', 'summary');
+            final cached = await local.cachedConversations();
+            final summary = await local.cachedSummary();
             if (mounted && generation == _generation && cached != null) {
               setState(() {
                 _items
@@ -201,7 +199,7 @@ class _MessagesPageState extends State<MessagesPage>
           api.close();
           return;
         }
-        if (cachedAccount != api.accountToken) {
+        if (cachedAccount != api.accountKey) {
           setState(() {
             _items.clear();
             _userId = null;
@@ -214,11 +212,9 @@ class _MessagesPageState extends State<MessagesPage>
       }
       if (!mounted || generation != _generation || _api == null) return;
       final api = _api!;
-      final data = await api.request(
-        'conversations${!reset && _next != null ? '?before_id=$_next&before_pinned=$_nextPinned' : ''}',
-      );
+      final data = await api.conversations(reset ? null : _next, _nextPinned);
       if (!mounted || generation != _generation) return;
-      final summary = await api.systemRequest('summary');
+      final summary = await api.summary();
       if (!mounted || generation != _generation) return;
       setState(() {
         _items.clear();
@@ -266,9 +262,9 @@ class _MessagesPageState extends State<MessagesPage>
   }
 
   Future<void> _login() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const RegisterPage(startAtLogin: true)),
-    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const RegisterPage()));
     if (mounted) await _load(reset: true);
   }
 
@@ -308,14 +304,14 @@ class _MessagesPageState extends State<MessagesPage>
       return;
     }
     final api = _api!;
-    final path = '?category=$category';
+
     setState(() => _openingSystemInbox = true);
     Map<String, dynamic>? initialData;
     var refreshOnOpen = false;
     try {
-      initialData = await api.cached('system', path);
+      initialData = await api.cachedInbox(category);
       if (initialData == null || (initialData['items'] as List).isEmpty) {
-        initialData = await api.systemRequest(path);
+        initialData = await api.inbox(category);
       } else {
         refreshOnOpen = true;
       }
@@ -358,10 +354,7 @@ class _MessagesPageState extends State<MessagesPage>
     setState(() => _busy = true);
     Map<String, dynamic>? conversation;
     try {
-      final result = await _api!.request(
-        'conversations',
-        body: {'peer_user_id': peer},
-      );
+      final result = await _api!.startChat(peer);
       conversation = result['conversation'] as Map<String, dynamic>;
     } catch (error) {
       if (mounted) showAppToast(context, message: error.toString());
@@ -386,28 +379,19 @@ class _MessagesPageState extends State<MessagesPage>
         DmMockData.instance.reject(item['id'] as int);
       }
       if (!mounted) return;
-      showAppToast(
-        context,
-        message: accept ? '已接受私信请求' : '已拒绝私信请求',
-      );
+      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
       return;
     }
     if (_busy || _api == null) return;
     setState(() => _busy = true);
     try {
-      final data = await _api!.request(
-        'conversations/${item['id']}/${accept ? 'accept' : 'reject'}',
-        body: const {},
-      );
+      final data = await _api!.respond(item['id'] as int, accept);
       if (!mounted) return;
       final conversation = data['conversation'];
       setState(() {
         if (conversation is Map<String, dynamic>) item.addAll(conversation);
       });
-      showAppToast(
-        context,
-        message: accept ? '已接受私信请求' : '已拒绝私信请求',
-      );
+      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
       unawaited(DmInbox.refresh());
     } catch (error) {
       if (mounted) showAppToast(context, message: error.toString());
@@ -426,7 +410,7 @@ class _MessagesPageState extends State<MessagesPage>
     if (_busy || _api == null || _userId == null) return;
     setState(() => _busy = true);
     try {
-      await _api!.request('read-all', body: {});
+      await _api!.markAllRead();
       if (!mounted) return;
       setState(() {
         for (final item in _items) {
@@ -475,35 +459,39 @@ class _MessagesPageState extends State<MessagesPage>
 
   @override
   Widget build(BuildContext context) {
-    final messagesTheme = AppMessagesTheme.forBrightness(
+    final messagesTheme = MessagesTheme.forBrightness(
       Theme.of(context).brightness,
     );
     final showMock = _mock;
     final visibleItems = showMock ? DmMockData.instance.conversations : _items;
     final systemCounts = showMock
-        ? const <String, dynamic>{'reply': 3, 'announcement': 2, 'moderation': 1}
+        ? const <String, dynamic>{
+            'reply': 3,
+            'announcement': 2,
+            'moderation': 1,
+          }
         : _systemCounts;
     final selfUserId = showMock ? DmMockData.selfUserId : _userId;
     return AppScaffold(
       title: '消息',
       backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? AppMessagesTheme.backgroundDark
-          : AppMessagesTheme.backgroundLight,
+          ? MessagesTheme.backgroundDark
+          : MessagesTheme.backgroundLight,
       appBarBackgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? AppMessagesTheme.headerBackgroundDark
-          : AppMessagesTheme.headerBackgroundLight,
-      appBarHeight: AppMessagesTheme.headerHeight,
-      appBarTitleOffsetY: AppMessagesTheme.headerTitleOffsetY,
+          ? MessagesTheme.headerBackgroundDark
+          : MessagesTheme.headerBackgroundLight,
+      appBarHeight: MessagesTheme.header.height,
+      appBarTitleOffsetY: MessagesTheme.header.titleOffsetY,
       automaticallyImplyLeading: false,
       leading: Transform.translate(
         offset: const Offset(
-          AppMessagesTheme.notificationBellOffsetX,
-          AppMessagesTheme.notificationBellOffsetY,
+          MessagesTheme.notificationBellOffsetX,
+          MessagesTheme.notificationBellOffsetY,
         ),
         child: IconButton(
           tooltip: _notificationsEnabled ? '消息通知已开启，打开系统设置' : '开启消息通知',
           onPressed: _openNotificationSettings,
-          iconSize: AppMessagesTheme.notificationBellSize,
+          iconSize: MessagesTheme.notification.bellSize,
           icon: _notificationsEnabled
               ? Stack(
                   alignment: Alignment.center,
@@ -514,7 +502,7 @@ class _MessagesPageState extends State<MessagesPage>
                     ),
                     Icon(
                       Icons.check,
-                      size: AppMessagesTheme.notificationCheckSize,
+                      size: MessagesTheme.notification.checkSize,
                       color: messagesTheme.notificationCheckColor,
                     ),
                   ],
@@ -529,20 +517,20 @@ class _MessagesPageState extends State<MessagesPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           Transform.translate(
-            offset: const Offset(0, AppMessagesTheme.clearUnreadOffsetY),
+            offset: const Offset(0, MessagesTheme.clearUnreadOffsetY),
             child: IconButton(
               tooltip: '一键清理未读',
               onPressed: _clearUnread,
-              iconSize: AppMessagesTheme.headerActionIconSize,
+              iconSize: MessagesTheme.header.actionIconSize,
               icon: const Icon(Icons.done_all),
             ),
           ),
           Transform.translate(
-            offset: const Offset(0, AppMessagesTheme.moreActionsOffsetY),
+            offset: const Offset(0, MessagesTheme.moreActionsOffsetY),
             child: IconButton(
               tooltip: '更多消息操作',
               onPressed: _showActions,
-              iconSize: AppMessagesTheme.headerActionIconSize,
+              iconSize: MessagesTheme.header.actionIconSize,
               icon: const Icon(Icons.more_vert),
             ),
           ),
@@ -556,16 +544,16 @@ class _MessagesPageState extends State<MessagesPage>
                 child: Transform.translate(
                   offset: Offset(
                     0,
-                    AppMessagesTheme.shortcutTopPadding < 0
-                        ? AppMessagesTheme.shortcutTopPadding
+                    MessagesTheme.shortcut.topPadding < 0
+                        ? MessagesTheme.shortcut.topPadding
                         : 0,
                   ),
                   child: RefreshIndicator(
                     onRefresh: () => _load(reset: true),
                     child: ListView.builder(
                       padding: EdgeInsets.only(
-                        top: AppMessagesTheme.shortcutTopPadding > 0
-                            ? AppMessagesTheme.shortcutTopPadding
+                        top: MessagesTheme.shortcut.topPadding > 0
+                            ? MessagesTheme.shortcut.topPadding
                             : 0,
                       ),
                       physics: const AlwaysScrollableScrollPhysics(),
@@ -593,14 +581,14 @@ class _MessagesPageState extends State<MessagesPage>
                           return Center(
                             child: Padding(
                               padding: const EdgeInsets.only(
-                                top: AppDmTheme.emptyTopPadding,
+                                top: DmTheme.emptyTopPadding,
                               ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(_failed ? '暂未获取到会话' : '还没有私信会话'),
                                   const SizedBox(
-                                    height: AppDmTheme.emptyTextGap,
+                                    height: DmTheme.emptyTextGap,
                                   ),
                                   if (selfUserId != null)
                                     FilledButton(
@@ -630,7 +618,7 @@ class _MessagesPageState extends State<MessagesPage>
                             child: const Text(
                               '加载更多会话',
                               style: TextStyle(
-                                fontSize: AppDmTheme.loadMoreFontSize,
+                                fontSize: DmTheme.loadMoreFontSize,
                               ),
                             ),
                           );
@@ -641,7 +629,7 @@ class _MessagesPageState extends State<MessagesPage>
                             item['is_requester'] != true &&
                             (showMock || _api != null);
                         final gap =
-                            AppMessagesTheme.conversationFirstTopPadding;
+                            MessagesTheme.conversationFirstTopPadding;
                         return Padding(
                           padding: EdgeInsets.only(
                             top: conversationIndex == 0 && gap > 0 ? gap : 0,
@@ -673,7 +661,7 @@ class _MessagesPageState extends State<MessagesPage>
           if (_openingSystemInbox)
             const Positioned.fill(
               child: ColoredBox(
-                color: AppDmTheme.loadingOverlayColor,
+                color: DmTheme.loadingOverlayColor,
                 child: Center(child: CircularProgressIndicator()),
               ),
             ),

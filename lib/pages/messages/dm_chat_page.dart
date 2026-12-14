@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
-import '../../services/dm_api.dart';
-import '../../services/dm_inbox.dart';
-import '../../services/dm_notifications.dart';
+import '../../api/messages/dm_api.dart';
+import '../../services/messages/dm_inbox.dart';
+import '../../services/messages/dm_notifications.dart';
 import '../../services/realtime_service.dart';
-import '../../theme/app_dm_theme.dart';
+import '../../theme/messages/dm_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_toast.dart';
-import '../../widgets/user_avatar.dart';
+import '../../widgets/account/user_avatar.dart';
 import '../../widgets/app_confirm_dialog.dart';
 
 class DmChatPage extends StatefulWidget {
@@ -102,9 +102,10 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     }
     setState(() => _busy = true);
     try {
-      final data = await widget.api.request(
-        'conversations/${widget.conversationId}/preferences',
-        body: {field: value},
+      final data = await widget.api.preferences(
+        widget.conversationId,
+        field,
+        value,
       );
       if (!mounted) return;
       setState(() => _applyDetails(data));
@@ -129,15 +130,9 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     if (_responding || _busy) return;
     setState(() => _responding = true);
     try {
-      await widget.api.request(
-        'conversations/${widget.conversationId}/${accept ? 'accept' : 'reject'}',
-        body: const {},
-      );
+      await widget.api.respond(widget.conversationId, accept);
       if (!mounted) return;
-      showAppToast(
-        context,
-        message: accept ? '已接受私信请求' : '已拒绝私信请求',
-      );
+      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
     } catch (error) {
       if (mounted) showAppToast(context, message: error.toString());
     } finally {
@@ -202,10 +197,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     _reading = true;
     var saved = false;
     try {
-      await widget.api.request(
-        'conversations/${widget.conversationId}/read',
-        body: {'last_read_seq': seq},
-      );
+      await widget.api.markRead(widget.conversationId, seq);
       if (seq > _lastRead) _lastRead = seq;
       saved = true;
       unawaited(DmInbox.refresh());
@@ -244,10 +236,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     try {
       if (!_loaded) {
         try {
-          final cached = await widget.api.cached(
-            'dm',
-            'conversations/${widget.conversationId}/messages',
-          );
+          final cached = await widget.api.cachedHistory(widget.conversationId);
           if (mounted && cached != null && cached['user_id'] == widget.userId) {
             setState(() {
               _messages
@@ -263,8 +252,9 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
           }
         } catch (_) {}
       }
-      final result = await widget.api.request(
-        'conversations/${widget.conversationId}/messages${older && _next != null ? '?before_seq=$_next' : ''}',
+      final result = await widget.api.history(
+        widget.conversationId,
+        older ? _next : null,
       );
       if (result['user_id'] != widget.userId) {
         throw const DmException('账号已变化，请返回消息页');
@@ -335,9 +325,10 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
       if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
     });
     try {
-      final message = await widget.api.request(
-        'conversations/${widget.conversationId}/messages',
-        body: {'content': text, 'client_message_id': key},
+      final message = await widget.api.sendText(
+        widget.conversationId,
+        text,
+        key,
       );
       if (!mounted) return;
       setState(() {
@@ -403,27 +394,27 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
   }
 
   /// 未接受状态下的提示条：接收方可同意/拒绝，发起方只看到等待提示。
-  /// 尺寸、透明度与按钮高度见 [AppDmTheme] 的 banner* 参数。
+  /// 尺寸、透明度与按钮高度见 [DmTheme] 的 banner* 参数。
   Widget _requestBanner() {
     final colors = Theme.of(context).colorScheme;
     final rejected = _status == 'rejected';
     final text = _isRequester
-        ? (rejected
-              ? '对方已拒绝你的私信请求，24 小时后可再次申请'
-              : '已发送私信请求，等待对方接受')
+        ? (rejected ? '对方已拒绝你的私信请求，24 小时后可再次申请' : '已发送私信请求，等待对方接受')
         : (rejected ? '你已拒绝该私信请求' : '对方请求与你私信，接受后才能互发消息');
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(
-        AppDmTheme.bannerHorizontalMargin,
+        DmTheme.bannerHorizontalMargin,
         0,
-        AppDmTheme.bannerHorizontalMargin,
-        AppDmTheme.bannerBottomMargin,
+        DmTheme.bannerHorizontalMargin,
+        DmTheme.bannerBottomMargin,
       ),
-      padding: const EdgeInsets.all(AppDmTheme.bannerPadding),
+      padding: const EdgeInsets.all(DmTheme.bannerPadding),
       decoration: BoxDecoration(
-        color: colors.primary.withValues(alpha: AppDmTheme.bannerBackgroundAlpha),
-        borderRadius: BorderRadius.circular(AppDmTheme.bannerRadius),
+        color: colors.primary.withValues(
+          alpha: DmTheme.banner.backgroundAlpha,
+        ),
+        borderRadius: BorderRadius.circular(DmTheme.banner.radius),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -432,15 +423,15 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
             text,
             style: TextStyle(
               color: colors.onSurface,
-              fontSize: AppDmTheme.bannerTextFontSize,
+              fontSize: DmTheme.banner.textFontSize,
             ),
           ),
           if (_status == 'pending' && !_isRequester) ...[
-            const SizedBox(height: AppDmTheme.bannerActionTopGap),
+            const SizedBox(height: DmTheme.bannerActionTopGap),
             Row(
               children: [
                 SizedBox(
-                  height: AppDmTheme.bannerButtonMinHeight,
+                  height: DmTheme.banner.buttonMinHeight,
                   child: OutlinedButton(
                     onPressed: _responding
                         ? null
@@ -448,20 +439,20 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                     child: const Text(
                       '拒绝',
                       style: TextStyle(
-                        fontSize: AppDmTheme.bannerButtonFontSize,
+                        fontSize: DmTheme.bannerButtonFontSize,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: AppDmTheme.bannerButtonGap),
+                const SizedBox(width: DmTheme.bannerButtonGap),
                 SizedBox(
-                  height: AppDmTheme.bannerButtonMinHeight,
+                  height: DmTheme.banner.buttonMinHeight,
                   child: FilledButton(
                     onPressed: _responding ? null : () => _respondRequest(true),
                     child: const Text(
                       '同意',
                       style: TextStyle(
-                        fontSize: AppDmTheme.bannerButtonFontSize,
+                        fontSize: DmTheme.bannerButtonFontSize,
                       ),
                     ),
                   ),
@@ -519,7 +510,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                       child: Text(
                         _loaded ? '还没有消息，打个招呼吧' : '',
                         style: const TextStyle(
-                          fontSize: AppDmTheme.emptyChatFontSize,
+                          fontSize: DmTheme.emptyChatFontSize,
                         ),
                       ),
                     )
@@ -527,7 +518,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                       controller: _scroll,
                       reverse: true,
                       padding: const EdgeInsets.all(
-                        AppDmTheme.messageListPadding,
+                        DmTheme.messageListPadding,
                       ),
                       itemCount:
                           visibleMessages.length + (_next == null ? 0 : 1),
@@ -540,7 +531,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                             child: const Text(
                               '加载更早消息',
                               style: TextStyle(
-                                fontSize: AppDmTheme.loadOlderFontSize,
+                                fontSize: DmTheme.loadOlderFontSize,
                               ),
                             ),
                           );
@@ -561,22 +552,22 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                             constraints: BoxConstraints(
                               maxWidth:
                                   MediaQuery.sizeOf(context).width *
-                                  AppDmTheme.bubbleMaxWidthRatio,
+                                  DmTheme.bubble.maxWidthRatio,
                             ),
                             margin: const EdgeInsets.only(
-                              bottom: AppDmTheme.bubbleBottomGap,
+                              bottom: DmTheme.bubbleBottomGap,
                             ),
                             padding: const EdgeInsets.all(
-                              AppDmTheme.bubblePadding,
+                              DmTheme.bubblePadding,
                             ),
                             decoration: BoxDecoration(
                               color: mine
                                   ? colors.primary.withValues(
-                                      alpha: AppDmTheme.bubbleMineAlpha,
+                                      alpha: DmTheme.bubble.mineAlpha,
                                     )
                                   : colors.surface,
                               borderRadius: BorderRadius.circular(
-                                AppDmTheme.bubbleRadius,
+                                DmTheme.bubble.radius,
                               ),
                             ),
                             child: Column(
@@ -588,20 +579,22 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                                               ? _selfProfile
                                               : _peerProfile)?['avatar_url']
                                           as String?,
-                                  radius: AppDmTheme.bubbleAvatarRadius,
+                                  radius: DmTheme.bubble.avatarRadius,
                                   backgroundColor: colors.surface,
                                 ),
                                 const SizedBox(
-                                  height: AppDmTheme.bubbleAvatarGap,
+                                  height: DmTheme.bubbleAvatarGap,
                                 ),
                                 Text(
                                   item['content'] as String,
                                   style: TextStyle(
                                     color: colors.onSurface,
-                                    fontSize: AppDmTheme.messageTextFontSize,
+                                    fontSize: DmTheme.bubble.messageTextFontSize,
                                   ),
                                 ),
-                                const SizedBox(height: AppDmTheme.bubbleTimeGap),
+                                const SizedBox(
+                                  height: DmTheme.bubbleTimeGap,
+                                ),
                                 if (item['local_status'] == 'failed')
                                   Align(
                                     alignment: Alignment.centerRight,
@@ -611,7 +604,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                                       icon: Icon(
                                         Icons.error_outline,
                                         color: colors.error,
-                                        size: AppDmTheme.failedIconSize,
+                                        size: DmTheme.bubble.failedIconSize,
                                       ),
                                       onPressed: _sending || _busy || !_canSend
                                           ? null
@@ -630,7 +623,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                                 Text(
                                   time,
                                   style: TextStyle(
-                                    fontSize: AppDmTheme.bubbleTimeFontSize,
+                                    fontSize: DmTheme.bubble.timeFontSize,
                                     color: mine
                                         ? colors.onSurface
                                         : colors.onSurfaceVariant,
@@ -647,10 +640,10 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
             if (_status == 'accepted')
               Padding(
                 padding: const EdgeInsets.fromLTRB(
-                  AppDmTheme.composerHorizontalPadding,
-                  AppDmTheme.composerTopPadding,
-                  AppDmTheme.composerHorizontalPadding,
-                  AppDmTheme.composerBottomPadding,
+                  DmTheme.composerHorizontalPadding,
+                  DmTheme.composerTopPadding,
+                  DmTheme.composerHorizontalPadding,
+                  DmTheme.composerBottomPadding,
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -659,11 +652,11 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                       child: TextField(
                         controller: _input,
                         readOnly: _sending || !_canSend,
-                        minLines: AppDmTheme.composerMinLines,
-                        maxLines: AppDmTheme.composerMaxLines,
-                        maxLength: AppDmTheme.composerMaxLength,
+                        minLines: DmTheme.composer.minLines,
+                        maxLines: DmTheme.composer.maxLines,
+                        maxLength: DmTheme.composer.maxLength,
                         style: const TextStyle(
-                          fontSize: AppDmTheme.composerFontSize,
+                          fontSize: DmTheme.composerFontSize,
                         ),
                         decoration: InputDecoration(
                           hintText: _canSend ? '输入私信' : '当前无法发送私信',
@@ -672,13 +665,13 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
-                    const SizedBox(width: AppDmTheme.composerSendGap),
+                    const SizedBox(width: DmTheme.composerSendGap),
                     FilledButton(
                       onPressed: _busy || _sending || !_canSend ? null : _send,
                       child: const Text(
                         '发送',
                         style: TextStyle(
-                          fontSize: AppDmTheme.composerSendFontSize,
+                          fontSize: DmTheme.composerSendFontSize,
                         ),
                       ),
                     ),

@@ -357,7 +357,7 @@ src/messages/
 ### 数据库文件位置
 
 - SQL 迁移：沿用 database/migrations/。
-- 如提供手动迁移脚本：沿用 scripts/，由用户执行。
+- 如提供手动迁移脚本：存放于 ../scripts/，由用户执行。
 - 当前 AppModule 配置 autoLoadEntities: true、synchronize: false。注册实体不会自动创建表，因此源码部署与用户执行迁移需要协调。
 - 本节仅为目录与模块设计，不代表文件已创建，也没有运行 MySQL。
 
@@ -401,7 +401,7 @@ src/messages/
 - 会话使用 last_seq，updated_at 暂表示会话行更新时间。与前文建议的独立 last_message_at 不同；后续会话配置等更新引入时再区分消息时间。
 - 业务校验、参与者权限、消息事务与幂等处理在后续接口阶段实现；本次表结构不代表这些接口已完成。
 - 数据库保持 synchronize: false。SQL 由用户执行，助手只同步源代码并验证构建，不运行 MySQL、不重启后端。
-- 操作文档：deploy/DM_DEPLOY.md；后端 SQL：database/migrations/20260928_create_dm_tables.sql。
+- 操作文档：../scripts/deploy/DM_DEPLOY.md；后端 SQL：database/migrations/20260928_create_dm_tables.sql。
 ## 15. App 内最小验证页面及必要接口（2026-09-28）
 
 用户要求在现有 Flutter App 的“消息”入口添加简单前端，验证一对一私信；本轮因此扩展第 14 节的仅建表范围，补上四个必要接口。
@@ -412,14 +412,14 @@ src/messages/
 - 消息采用事务分配序号、UUID 重试去重、正文校验与每用户至少 1 秒发送间隔。
 - 颜色沿用 App 主题；加载及一般错误使用底部小提示，不插入文档流。
 - 本轮未增加实时推送、已读或官方通知；私信审核策略仍待讨论。
-- 服务器源码已同步；不执行 MySQL、不重启服务。操作和双账号验证步骤见 deploy/DM_DEPLOY.md。
+- 服务器源码已同步；不执行 MySQL、不重启服务。操作和双账号验证步骤见 ../scripts/deploy/DM_DEPLOY.md。
 ## 16. 用户确认：私信必须实时（2026-09-28）
 
 - 改为复用现有 Socket.IO 推送 dm.changed，在事务提交后通知双方在线设备，App 自动拉取消息。
 - 推送前重新验证会话；消息正文通过 HTTP 参与者鉴权后读取。
 - 加入房间后的 session.ready、断线重连及回到前台触发补拉。请求期间的新通知会排队，避免并发请求丢掉更新。
 - 保留手动重试；不增加数据库结构、端口或依赖；尚不实现系统级离线推送。
-- 此决定替代第 15 节的“仅手动刷新”范围。部署和实时验证说明见 deploy/DM_DEPLOY.md。
+- 此决定替代第 15 节的“仅手动刷新”范围。部署和实时验证说明见 ../scripts/deploy/DM_DEPLOY.md。
 ## 17. 头像、免打扰与私信黑名单（2026-09-28）
 
 - 用户要求消息中显示头像并支持免打扰、加入黑名单。
@@ -428,7 +428,7 @@ src/messages/
 - 免打扰仅抑制新消息提示，继续接收与显示实时内容。
 - 任一方拉黑，双方均禁止新私信；历史保留，支持解除自己设置的黑名单。本轮黑名单只影响私信。
 - 聊天页右上角提供两项设置，拉黑使用现有确认弹窗，一般操作结果使用小提示。
-- 数据库操作与验证步骤更新于 deploy/DM_DEPLOY.md。助手只同步代码与构建，不执行 SQL、不重启。
+- 数据库操作与验证步骤更新于 ../scripts/deploy/DM_DEPLOY.md。助手只同步代码与构建，不执行 SQL、不重启。
 ## 18. 未读统计和通知权限（2026-09-28）
 
 - 用户要求后端记录未读、前端展示数量，并申请通知权限，在收到私信时提示。
@@ -436,7 +436,7 @@ src/messages/
 - 查看前台聊天最新消息时自动回写；免打扰保留未读数、关闭提示。
 - 使用 flutter_local_notifications 请求 Android/iOS 权限并在实时事件到达时发本地通知，默认不展示正文。拒绝后不自动反复请求。
 - 当前尚无远程推送服务配置，App 关闭后的离线通知不在此次本地通知实现能力内，须后续接入 APNs/FCM/厂商通道及令牌管理。
-- SQL 操作、授权前提、通知能力边界和真机验证步骤已写入 deploy/DM_DEPLOY.md。助手不运行 SQL、不重启后端。
+- SQL 操作、授权前提、通知能力边界和真机验证步骤已写入 ../scripts/deploy/DM_DEPLOY.md。助手不运行 SQL、不重启后端。
 ## 19. 当前完成情况汇总（2026-09-28）
 
 ### 已实现代码
@@ -479,7 +479,7 @@ src/messages/
 - 公告内部发布方法已完成，但管理员接口和 App 继续暂缓；可按文档手工插入公告。
 - 举报提交与处理流程仍未实现，当前只预留内部举报结果写入方法，不伪造处理结果。历史消息不回填，已发布帖的处罚通知等待管理流程。
 - 本节更新第 19 节“系统通知未实现”的状态。新增迁移须用户执行；助手仅同步源代码和构建，不操作 MySQL、不重启服务。
-- 部署与验收详见 deploy/SYSTEM_INBOX_DEPLOY.md。
+- 部署与验收详见 ../scripts/deploy/SYSTEM_INBOX_DEPLOY.md。
 
 ## 21. 举报、三人阈值与内容隐藏（2026-09-28）
 
@@ -490,7 +490,7 @@ src/messages/
 - 回复长按复用帖子菜单，包含复制、举报、收藏占位；举报填写原因，登录必需。
 - 第三次有效举报时给举报者和作者写入“审核与举报”结果；与隐藏事务一起提交，明确是自动阈值而非人工判定。
 - 替代第 20 节“举报按钮仍占位”的状态。管理员恢复、申诉和更复杂反滥用规则暂未实现。
-- SQL、授权、部署和验收见 deploy/REPORTS_DEPLOY.md。仍由用户执行 SQL 和重启；代码完成后前后端均提交并推送 Git。
+- SQL、授权、部署和验收见 ../scripts/deploy/REPORTS_DEPLOY.md。仍由用户执行 SQL 和重启；代码完成后前后端均提交并推送 Git。
 
 ## 22. 消息缓存、增量同步与私信审核（2026-09-28）
 
@@ -500,12 +500,12 @@ src/messages/
 - 新系统消息/会话创建在事务中串行分配 ID 并提交，防止晚提交消息被游标跨过。
 - 用户追加要求私信审核及连续三条拒绝后关闭私信：新私信强制走现有审核，三次连续明确拒绝后关闭发送。保留历史阅读和接收能力，管理员恢复入口继续暂缓。
 - 成功发送清零连续拒绝；重试去重；配置/超时/服务异常不算违规、不清零；被拒绝正文不进入消息表。
-- 新增控制表、拒绝幂等记录表和同步锁表，部署详见 deploy/MESSAGE_CACHE_MODERATION_DEPLOY.md。
+- 新增控制表、拒绝幂等记录表和同步锁表，部署详见 ../scripts/deploy/MESSAGE_CACHE_MODERATION_DEPLOY.md。
 - 本节替代此前“私信审核未实现”和无本地消息缓存的状态。仍只同步代码和构建，由用户执行 SQL、启用进程。前后端变更完成后均提交并推送 Git。
 
 ## 23. 统一内容安全与账号处罚（2026-09-28）
 
-私信专用 dm_user_controls / dm_rejections 更名为 user_controls / user_violation_history。违规内容直接拦截，不存正文、图片和内容摘要；记录私信、帖子、回复、图片/头像审核失败以及举报经明确认定的违规事件。连续三次首次处罚一天，后续解禁后再次违规依次一周、30 天、永久，禁止所有发布行为。普通举报达到三人只隐藏，不能视为已认定违规。逻辑统一在 moderation 模块，管理员认定目前仅提供内部方法，管理员鉴权 HTTP 接口仍按此前决定暂缓。迁移及兼容性变化见 deploy/CONTENT_SAFETY_DEPLOY.md。
+私信专用 dm_user_controls / dm_rejections 更名为 user_controls / user_violation_history。违规内容直接拦截，不存正文、图片和内容摘要；记录私信、帖子、回复、图片/头像审核失败以及举报经明确认定的违规事件。连续三次首次处罚一天，后续解禁后再次违规依次一周、30 天、永久，禁止所有发布行为。普通举报达到三人只隐藏，不能视为已认定违规。逻辑统一在 moderation 模块，管理员认定目前仅提供内部方法，管理员鉴权 HTTP 接口仍按此前决定暂缓。迁移及兼容性变化见 ../scripts/deploy/CONTENT_SAFETY_DEPLOY.md。
 
 ## 24. 私信即时显示（2026-09-28）
 
@@ -513,7 +513,7 @@ src/messages/
 
 ## 25. 消息页顶栏与一键已读（2026-09-28）
 
-顶栏只保留标题、批量清理未读、拓展菜单，不显示返回键。菜单沿用回复底部附加栏，收纳发起私信、刷新消息和通知权限。返回私信时不显示加载提示。批量接口原子推进全部私信会话已读游标并标记三类系统消息；之后新到达的消息仍未读。详见 deploy/MESSAGE_READ_ALL_DEPLOY.md。
+顶栏只保留标题、批量清理未读、拓展菜单，不显示返回键。菜单沿用回复底部附加栏，收纳发起私信、刷新消息和通知权限。返回私信时不显示加载提示。批量接口原子推进全部私信会话已读游标并标记三类系统消息；之后新到达的消息仍未读。详见 ../scripts/deploy/MESSAGE_READ_ALL_DEPLOY.md。
 
 ## 26. 消息页通知铃铛（2026-09-28）
 
@@ -527,7 +527,7 @@ src/messages/
 
 ## 28. 消息页参考图排版（2026-09-29）
 
-顶部横排帖子回复、公告、审核与举报入口，下方会话行展示头像、公开昵称、最近消息、时间及未读。保留手动铃铛配色、置顶和免打扰规则。后端在会话列表及状态同步中返回最近已保存消息的 120 字摘要；不新增数据库字段，启用说明见 deploy/MESSAGE_LIST_LAYOUT_DEPLOY.md。
+顶部横排帖子回复、公告、审核与举报入口，下方会话行展示头像、公开昵称、最近消息、时间及未读。保留手动铃铛配色、置顶和免打扰规则。后端在会话列表及状态同步中返回最近已保存消息的 120 字摘要；不新增数据库字段，启用说明见 ../scripts/deploy/MESSAGE_LIST_LAYOUT_DEPLOY.md。
 
 ## 29. 消息页顶栏与紧凑间距（2026-09-30）
 
@@ -550,7 +550,7 @@ src/messages/
 
 已按上述决定落地，后端提交 `99b6427`、客户端提交 `bec150c`：
 
-- 数据库：`database/migrations/20261020_add_dm_conversation_requests.sql`（列 `status` / `requested_by` / `requested_at` / `accepted_at` / `rejected_at` + `idx_dm_status`），默认 `accepted` 保证老会话不被锁死；同一份 SQL 镜像在 `deploy/20261020_add_dm_conversation_requests.sql`。
+- 数据库：`database/migrations/20261020_add_dm_conversation_requests.sql`（列 `status` / `requested_by` / `requested_at` / `accepted_at` / `rejected_at` + `idx_dm_status`），默认 `accepted` 保证老会话不被锁死；同一份 SQL 镜像在 `../scripts/deploy/20261020_add_dm_conversation_requests.sql`。
 - 后端：`DmService.create` 新建会话写 `pending`，重复请求幂等；被拒绝后 24 小时内返回 429；新增 `accept` / `reject`（仅接收方可调用）；`persistSend` 在非 `accepted` 时返回 403；会话列表、历史、未读汇总返回状态与 `pending_request_count`。
 - 客户端：会话行显示「请求」标记与同意/拒绝按钮；聊天页在未接受时展示提示条并隐藏输入框，发起方只看到等待/被拒绝文案；`DmApi.accept/reject` 封装接口。
-- 测试：后端 `src/messages/dm-request.spec.ts` 等 42 个用例通过；客户端 `test/dm_request_test.dart` 覆盖接收、等待、拒绝与会话行按钮。
+- 测试：后端 `src/messages/dm-request.spec.ts` 等 42 个用例通过；客户端 `test/messages/dm_request_test.dart` 覆盖接收、等待、拒绝与会话行按钮。

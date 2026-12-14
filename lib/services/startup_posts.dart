@@ -2,7 +2,7 @@ import 'dart:async';
 
 import '../models/post.dart';
 import '../models/post_meta.dart';
-import 'api.dart';
+import 'post_service.dart';
 import 'storage.dart';
 
 class StartupPostSnapshot {
@@ -61,7 +61,7 @@ class StartupPosts {
 
   static Future<IdListV2Result?> _fetchList() async {
     try {
-      final result = await ApiService.getIdListV2();
+      final result = await PostService.getIdListV2();
       if (!_claimed) _listResult = result;
       for (final meta in result.items.take(7)) {
         _posts[meta.id] = _fetchPost(meta);
@@ -82,7 +82,7 @@ class StartupPosts {
           cached.updateAt.compareTo(meta.updateAt) >= 0) {
         post = cached;
       } else {
-        post = await ApiService.getPostV2(meta.id) ?? cached;
+        post = await PostService.getPostV2(meta.id) ?? cached;
         if (post != null && post != cached) {
           await PostStorage.savePost(post);
         }

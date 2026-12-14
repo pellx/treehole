@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../api/core/api_config.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 /// `binding.unbound` 推送摘要（含踢人设备，字段对齐 README 附录 E）
@@ -100,8 +101,8 @@ class RealtimeService {
   static final RealtimeService instance = RealtimeService._();
 
   /// 与 HTTP API 同源（反代终结 TLS）
-  static const _host = 'https://tree.leisure.xin';
-  static const _path = '/node/socket.io';
+  static const _host = ApiConfig.origin;
+  static const _path = '${ApiConfig.prefix}/socket.io';
 
   /// Authenticated ready/change notifications, scoped to the originating session.
   final _dmEvents =
@@ -126,6 +127,7 @@ class RealtimeService {
 
   io.Socket? _socket;
   int? _connectedSessionId;
+  String? _connectedSecret;
   bool _handlersBound = false;
 
   void Function(BindingUnboundInfo? info)? onBindingUnbound;
@@ -146,10 +148,15 @@ class RealtimeService {
   /// 用当前 session 建连；同 session 已连接则跳过。
   void connect({required int sessionId, required String sessionSecret}) {
     if (sessionSecret.isEmpty) return;
-    if (_connectedSessionId == sessionId && isConnected) return;
+    if (_connectedSessionId == sessionId &&
+        _connectedSecret == sessionSecret &&
+        (isConnected || connectionLabel.value == '连接中…')) {
+      return;
+    }
 
     disconnect();
     _connectedSessionId = sessionId;
+    _connectedSecret = sessionSecret;
     connectionLabel.value = '连接中…';
 
     final socket = io.io(
@@ -242,6 +249,7 @@ class RealtimeService {
     final socket = _socket;
     _socket = null;
     _connectedSessionId = null;
+    _connectedSecret = null;
     connectionLabel.value = '未连接';
     if (socket == null) return;
     try {

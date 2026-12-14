@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_colors.dart';
+import '../theme/common/app_colors.dart';
 
 /// 统一加载指示器：优先使用 CircularProgressIndicator，保留 GIF 作为占位
 class AppLoadingIndicator extends StatelessWidget {

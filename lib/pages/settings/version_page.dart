@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../models/version_info.dart';
-import '../../services/api.dart';
+import '../../api/versions/versions_api.dart';
 import '../../services/storage.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_dimens.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/post/post_card_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/version_card.dart';
 import 'version_detail_page.dart';
@@ -35,13 +35,20 @@ class _VersionPageState extends State<VersionPage> {
         _loading = false;
       });
     }
-    final remote = await ApiService.getAllVersions();
+    final remote = await VersionsApi.getAllVersions();
     if (mounted) {
       if (remote.isNotEmpty) {
         await PostStorage.saveVersions(remote);
-        setState(() { _versions = remote; _loading = false; _error = null; });
+        setState(() {
+          _versions = remote;
+          _loading = false;
+          _error = null;
+        });
       } else if (cached.isEmpty) {
-        setState(() { _loading = false; _error = '加载失败'; });
+        setState(() {
+          _loading = false;
+          _error = '加载失败';
+        });
       }
     }
   }
@@ -55,16 +62,22 @@ class _VersionPageState extends State<VersionPage> {
       content = const Center(child: CircularProgressIndicator());
     } else if (_error != null) {
       content = Center(
-        child: Text(_error!, style: TextStyle(color: colors.common.trailingIcon)),
+        child: Text(
+          _error!,
+          style: TextStyle(color: colors.common.trailingIcon),
+        ),
       );
     } else if (_versions.isEmpty) {
       content = Center(
-        child: Text('暂无版本记录', style: TextStyle(color: colors.common.trailingIcon)),
+        child: Text(
+          '暂无版本记录',
+          style: TextStyle(color: colors.common.trailingIcon),
+        ),
       );
     } else {
       content = ListView.builder(
         padding: const EdgeInsets.symmetric(
-          horizontal: AppDimens.cardHPadding,
+          horizontal: PostCardTheme.cardHPadding,
           vertical: 12,
         ),
         itemCount: _versions.length,
@@ -77,12 +90,13 @@ class _VersionPageState extends State<VersionPage> {
               pageBuilder: (_, __, ___) =>
                   VersionDetailPage(version: _versions[i]),
               transitionsBuilder: (_, animation, __, child) => SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 1),
-                  end: Offset.zero,
-                ).animate(
-                  CurvedAnimation(parent: animation, curve: Curves.easeOut),
-                ),
+                position:
+                    Tween<Offset>(
+                      begin: const Offset(0, 1),
+                      end: Offset.zero,
+                    ).animate(
+                      CurvedAnimation(parent: animation, curve: Curves.easeOut),
+                    ),
                 child: child,
               ),
               transitionDuration: const Duration(milliseconds: 300),
@@ -92,9 +106,6 @@ class _VersionPageState extends State<VersionPage> {
       );
     }
 
-    return AppScaffold(
-      title: '版本更新',
-      body: content,
-    );
+    return AppScaffold(title: '版本更新', body: content);
   }
 }

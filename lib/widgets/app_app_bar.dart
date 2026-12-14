@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../theme/app_colors.dart';
-import '../theme/app_dimens.dart';
+import '../theme/common/app_colors.dart';
+import '../theme/settings/settings_theme.dart';
 
 /// 统一应用顶栏：左侧返回箭头 + 居中标题 + 可选右侧操作
 class AppAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -23,7 +23,7 @@ class AppAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.onBack,
     this.automaticallyImplyLeading = true,
     this.backgroundColor,
-    this.height = AppDimens.settingsBarHeight,
+    this.height = SettingsTheme.settingsBarHeight,
     this.titleOffsetY = 0,
   });
 
@@ -53,7 +53,7 @@ class AppAppBar extends StatelessWidget implements PreferredSizeWidget {
                 child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: AppDimens.settingsBarHeight * 0.354,
+                    fontSize: SettingsTheme.settingsBarHeight * 0.354,
                     fontWeight: FontWeight.w500,
                     color: barText,
                   ),
@@ -115,7 +115,7 @@ class AppScaffold extends StatelessWidget {
     this.resizeToAvoidBottomInset = true,
     this.backgroundColor,
     this.appBarBackgroundColor,
-    this.appBarHeight = AppDimens.settingsBarHeight,
+    this.appBarHeight = SettingsTheme.settingsBarHeight,
     this.appBarTitleOffsetY = 0,
     this.onBack,
   });

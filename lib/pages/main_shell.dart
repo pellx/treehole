@@ -1,22 +1,22 @@
 import 'dart:async';
 import '../services/realtime_service.dart';
-import '../services/account_display.dart';
-import '../services/device_credential_store.dart';
+import '../services/account/account_display.dart';
+import '../services/account/device_credential_store.dart';
 import '../services/app_tab_request.dart';
-import '../services/dm_inbox.dart';
-import '../services/dm_notifications.dart';
+import '../services/messages/dm_inbox.dart';
+import '../services/messages/dm_notifications.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/app_confirm_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../widgets/app_bottom_nav.dart';
-import '../pages/square/square_page.dart';
-import '../pages/favorites/favorites_page.dart';
-import '../pages/messages/messages_page.dart';
-import '../pages/account/user_page.dart';
-import '../pages/post/post_create_page.dart';
-import '../pages/settings/settings_navigation.dart';
+import 'square/square_page.dart';
+import 'favorites/favorites_page.dart';
+import 'messages/messages_page.dart';
+import 'account/user_page.dart';
+import 'post/post_create_page.dart';
+import 'settings/settings_navigation.dart';
 
 /// 应用主外壳：底部导航栏 + 各 Tab 内容
 class MainShell extends StatefulWidget {

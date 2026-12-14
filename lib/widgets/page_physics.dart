@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import '../theme/app_dimens.dart';
+import '../theme/post/image_overlay_theme.dart';
 
 class FastPageScrollPhysics extends PageScrollPhysics {
   @override
@@ -9,9 +9,9 @@ class FastPageScrollPhysics extends PageScrollPhysics {
 
   @override
   SpringDescription get spring => SpringDescription.withDampingRatio(
-        mass: AppDimens.pageSnapMass,
-        stiffness: AppDimens.pageSnapStiffness,
-        ratio: AppDimens.pageSnapDampingRatio,
+        mass: ImageOverlayTheme.pageSnap.mass,
+        stiffness: ImageOverlayTheme.pageSnap.stiffness,
+        ratio: ImageOverlayTheme.pageSnap.dampingRatio,
       );
 
   const FastPageScrollPhysics({super.parent});

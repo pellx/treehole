@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../theme/app_colors.dart';
-import '../../theme/app_dimens.dart';
-import '../../theme/app_dimens_accent.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/settings/settings_theme.dart';
+import '../../theme/account/account_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
@@ -49,7 +49,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return AppScaffold(
       title: '设置',
       body: ListView(
-        padding: const EdgeInsets.all(AccentDimens.pagePadding),
+        padding: const EdgeInsets.all(AccountTheme.pagePadding),
         children: [
           _groupTitle(context, '用户'),
           _navTile(
@@ -154,7 +154,7 @@ class _SettingsPageState extends State<SettingsPage> {
         onTap();
       },
       child: SizedBox(
-        height: AppDimens.settingsItemHeight,
+        height: SettingsTheme.settings.itemHeight,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
@@ -164,18 +164,18 @@ class _SettingsPageState extends State<SettingsPage> {
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: AppDimens.settingsItemFontSize,
+                  fontSize: SettingsTheme.settings.itemFontSize,
                   color: onSurface,
                 ),
               ),
               const Spacer(),
               Padding(
                 padding: const EdgeInsets.only(
-                  right: AppDimens.settingsArrowRightMargin,
+                  right: SettingsTheme.settingsArrowRightMargin,
                 ),
                 child: Icon(
                   Icons.chevron_right,
-                  size: AppDimens.settingsArrowSize,
+                  size: SettingsTheme.settings.arrowSize,
                   color: colors.common.arrowIcon,
                 ),
               ),
@@ -200,7 +200,7 @@ class _SettingsPageState extends State<SettingsPage> {
       behavior: HitTestBehavior.opaque,
       onTap: () => onChanged(!value),
       child: SizedBox(
-        height: AppDimens.settingsItemHeight,
+        height: SettingsTheme.settings.itemHeight,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
@@ -210,7 +210,7 @@ class _SettingsPageState extends State<SettingsPage> {
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: AppDimens.settingsItemFontSize,
+                  fontSize: SettingsTheme.settings.itemFontSize,
                   color: onSurface,
                 ),
               ),

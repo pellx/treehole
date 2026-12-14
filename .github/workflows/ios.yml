@@ -40,7 +40,7 @@ jobs:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          python3 scripts/check_ios_release.py config
+          python3 .github/check_ios_release.py config
 
       - name: Install Apple certificate
         env:
@@ -69,7 +69,7 @@ jobs:
           echo -n "$PROVISION_BASE64" | base64 --decode -o "$PP_PATH"
 
           security cms -D -i "$PP_PATH" > "$RUNNER_TEMP/profile.plist"
-          python3 scripts/check_ios_release.py profile "$RUNNER_TEMP/profile.plist"
+          python3 .github/check_ios_release.py profile "$RUNNER_TEMP/profile.plist"
 
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
           cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/
@@ -84,7 +84,7 @@ jobs:
         run: flutter build ipa --export-options-plist=ios/ExportOptions.plist --release
 
       - name: Verify IPA metadata
-        run: python3 scripts/check_ios_release.py ipa
+        run: python3 .github/check_ios_release.py ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4

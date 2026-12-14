@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../models/version_info.dart';
-import '../theme/app_colors.dart';
-import '../theme/app_dimens.dart';
+import '../theme/common/app_colors.dart';
+import '../theme/post/post_card_theme.dart';
+import '../theme/settings/settings_theme.dart';
 
 class VersionCard extends StatelessWidget {
   final VersionInfo version;
@@ -18,38 +19,38 @@ class VersionCard extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Padding(
-      padding: EdgeInsets.only(bottom: AppDimens.versionCardBottomMargin),
+      padding: EdgeInsets.only(bottom: SettingsTheme.versionCard.bottomMargin),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Padding(
-                padding: EdgeInsets.only(left: AppDimens.versionCardVersionPaddingLeft),
+                padding: EdgeInsets.only(left: SettingsTheme.versionCard.versionPaddingLeft),
                 child: Text(
                   'v${version.versionNumber}',
                   style: TextStyle(
-                    fontSize: AppDimens.versionCardVersionFontSize,
+                    fontSize: SettingsTheme.versionCard.versionFontSize,
                     fontWeight: FontWeight.bold,
                     color: colors.versionCard.version,
                   ),
                 ),
               ),
               if (isLatest) ...[
-                SizedBox(width: AppDimens.versionCardBadgeGap),
+                SizedBox(width: SettingsTheme.versionCard.badgeGap),
                 Container(
                   padding: EdgeInsets.symmetric(
-                    horizontal: AppDimens.versionCardBadgeHPadding,
-                    vertical: AppDimens.versionCardBadgeVPadding,
+                    horizontal: SettingsTheme.versionCard.badgeHPadding,
+                    vertical: SettingsTheme.versionCard.badgeVPadding,
                   ),
                   decoration: BoxDecoration(
                     color: colors.versionCard.badgeBg,
-                    borderRadius: BorderRadius.circular(AppDimens.versionCardBadgeRadius),
+                    borderRadius: BorderRadius.circular(SettingsTheme.versionCard.badgeRadius),
                   ),
                   child: Text(
                     'New',
                     style: TextStyle(
-                      fontSize: AppDimens.versionCardBadgeFontSize,
+                      fontSize: SettingsTheme.versionCard.badgeFontSize,
                       color: colors.versionCard.badgeText,
                     ),
                   ),
@@ -57,41 +58,41 @@ class VersionCard extends StatelessWidget {
               ],
             ],
           ),
-          SizedBox(height: AppDimens.versionCardRowToBoxGap),
+          SizedBox(height: SettingsTheme.versionCard.rowToBoxGap),
           Container(
             width: double.infinity,
-            constraints: BoxConstraints(maxHeight: AppDimens.versionCardMaxHeight),
+            constraints: BoxConstraints(maxHeight: SettingsTheme.versionCard.maxHeight),
             decoration: BoxDecoration(
               color: colors.versionCard.boxBg,
-              borderRadius: BorderRadius.circular(AppDimens.cardBorderRadius),
+              borderRadius: BorderRadius.circular(PostCardTheme.card.borderRadius),
               border: isLatest
-                  ? Border.all(color: colors.versionCard.latestBorder, width: AppDimens.versionCardLatestBorderWidth)
+                  ? Border.all(color: colors.versionCard.latestBorder, width: SettingsTheme.versionCard.latestBorderWidth)
                   : null,
             ),
-            padding: EdgeInsets.all(AppDimens.versionCardBoxPadding),
+            padding: EdgeInsets.all(SettingsTheme.versionCard.boxPadding),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (version.title.isNotEmpty)
                   Padding(
-                    padding: EdgeInsets.only(left: AppDimens.versionCardTitlePaddingLeft),
+                    padding: EdgeInsets.only(left: SettingsTheme.versionCard.titlePaddingLeft),
                     child: Text(
                       version.title,
                       style: TextStyle(
-                        fontSize: AppDimens.versionCardTitleFontSize,
+                        fontSize: SettingsTheme.versionCard.titleFontSize,
                         fontWeight: FontWeight.w600,
                         color: colors.versionCard.title,
                       ),
                     ),
                   ),
                 if (version.log.isNotEmpty) ...[
-                  if (version.title.isNotEmpty) SizedBox(height: AppDimens.versionCardTitleLogGap),
+                  if (version.title.isNotEmpty) SizedBox(height: SettingsTheme.versionCard.titleLogGap),
                   Text(
                     version.log,
-                    maxLines: AppDimens.versionCardLogMaxLines,
+                    maxLines: SettingsTheme.versionCard.logMaxLines,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: AppDimens.versionCardLogFontSize,
+                      fontSize: SettingsTheme.versionCard.logFontSize,
                       color: colors.versionCard.log,
                       height: 1.5,
                     ),

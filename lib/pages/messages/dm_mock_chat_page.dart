@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 
-import '../../services/dm_mock_data.dart';
-import '../../theme/app_dm_theme.dart';
+import '../../services/messages/dm_mock_data.dart';
+import '../../theme/messages/dm_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_toast.dart';
-import '../../widgets/user_avatar.dart';
+import '../../widgets/account/user_avatar.dart';
 
 /// 消息模块测试模式下的聊天页。
 ///
 /// 数据全部来自 [DmMockData]，不访问网络；视觉与真实聊天页共用
-/// [AppDmTheme] 的参数，因此这里看到的间距/字号就是正式页面调整后的效果。
+/// [DmTheme] 的参数，因此这里看到的间距/字号就是正式页面调整后的效果。
 class DmMockChatPage extends StatefulWidget {
   final int conversationId;
 
@@ -98,15 +98,15 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
       child: Container(
         constraints: BoxConstraints(
           maxWidth:
-              MediaQuery.sizeOf(context).width * AppDmTheme.bubbleMaxWidthRatio,
+              MediaQuery.sizeOf(context).width * DmTheme.bubble.maxWidthRatio,
         ),
-        margin: const EdgeInsets.only(bottom: AppDmTheme.bubbleBottomGap),
-        padding: const EdgeInsets.all(AppDmTheme.bubblePadding),
+        margin: const EdgeInsets.only(bottom: DmTheme.bubbleBottomGap),
+        padding: const EdgeInsets.all(DmTheme.bubblePadding),
         decoration: BoxDecoration(
           color: mine
-              ? colors.primary.withValues(alpha: AppDmTheme.bubbleMineAlpha)
+              ? colors.primary.withValues(alpha: DmTheme.bubble.mineAlpha)
               : colors.surface,
-          borderRadius: BorderRadius.circular(AppDmTheme.bubbleRadius),
+          borderRadius: BorderRadius.circular(DmTheme.bubble.radius),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -114,18 +114,18 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
             UserAvatar(
               url: null,
               assetPath: mine ? null : peerAsset,
-              radius: AppDmTheme.bubbleAvatarRadius,
+              radius: DmTheme.bubble.avatarRadius,
               backgroundColor: colors.surface,
             ),
-            const SizedBox(height: AppDmTheme.bubbleAvatarGap),
+            const SizedBox(height: DmTheme.bubbleAvatarGap),
             Text(
               item['content'] as String,
               style: TextStyle(
                 color: colors.onSurface,
-                fontSize: AppDmTheme.messageTextFontSize,
+                fontSize: DmTheme.bubble.messageTextFontSize,
               ),
             ),
-            const SizedBox(height: AppDmTheme.bubbleTimeGap),
+            const SizedBox(height: DmTheme.bubbleTimeGap),
             if (failed)
               Align(
                 alignment: Alignment.centerRight,
@@ -134,7 +134,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                   icon: Icon(
                     Icons.error_outline,
                     color: colors.error,
-                    size: AppDmTheme.failedIconSize,
+                    size: DmTheme.bubble.failedIconSize,
                   ),
                   onPressed: () {
                     _store.retrySend(widget.conversationId, messageId);
@@ -146,8 +146,8 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
               Align(
                 alignment: Alignment.centerRight,
                 child: SizedBox(
-                  width: AppDmTheme.failedIconSize,
-                  height: AppDmTheme.failedIconSize,
+                  width: DmTheme.bubble.failedIconSize,
+                  height: DmTheme.bubble.failedIconSize,
                   child: const Padding(
                     padding: EdgeInsets.all(3),
                     child: CircularProgressIndicator(strokeWidth: 1.5),
@@ -157,7 +157,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
             Text(
               _time(item),
               style: TextStyle(
-                fontSize: AppDmTheme.bubbleTimeFontSize,
+                fontSize: DmTheme.bubble.timeFontSize,
                 color: mine ? colors.onSurface : colors.onSurfaceVariant,
               ),
             ),
@@ -179,15 +179,15 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(
-        AppDmTheme.bannerHorizontalMargin,
+        DmTheme.bannerHorizontalMargin,
         0,
-        AppDmTheme.bannerHorizontalMargin,
-        AppDmTheme.bannerBottomMargin,
+        DmTheme.bannerHorizontalMargin,
+        DmTheme.bannerBottomMargin,
       ),
-      padding: const EdgeInsets.all(AppDmTheme.bannerPadding),
+      padding: const EdgeInsets.all(DmTheme.bannerPadding),
       decoration: BoxDecoration(
-        color: colors.primary.withValues(alpha: AppDmTheme.bannerBackgroundAlpha),
-        borderRadius: BorderRadius.circular(AppDmTheme.bannerRadius),
+        color: colors.primary.withValues(alpha: DmTheme.banner.backgroundAlpha),
+        borderRadius: BorderRadius.circular(DmTheme.banner.radius),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,15 +196,15 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
             text,
             style: TextStyle(
               color: colors.onSurface,
-              fontSize: AppDmTheme.bannerTextFontSize,
+              fontSize: DmTheme.banner.textFontSize,
             ),
           ),
           if (status == 'pending' && !isRequester) ...[
-            const SizedBox(height: AppDmTheme.bannerActionTopGap),
+            const SizedBox(height: DmTheme.bannerActionTopGap),
             Row(
               children: [
                 SizedBox(
-                  height: AppDmTheme.bannerButtonMinHeight,
+                  height: DmTheme.banner.buttonMinHeight,
                   child: OutlinedButton(
                     onPressed: () {
                       _store.reject(widget.conversationId);
@@ -213,14 +213,14 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                     child: const Text(
                       '拒绝',
                       style: TextStyle(
-                        fontSize: AppDmTheme.bannerButtonFontSize,
+                        fontSize: DmTheme.bannerButtonFontSize,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: AppDmTheme.bannerButtonGap),
+                const SizedBox(width: DmTheme.bannerButtonGap),
                 SizedBox(
-                  height: AppDmTheme.bannerButtonMinHeight,
+                  height: DmTheme.banner.buttonMinHeight,
                   child: FilledButton(
                     onPressed: () {
                       _store.accept(widget.conversationId);
@@ -229,7 +229,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                     child: const Text(
                       '同意',
                       style: TextStyle(
-                        fontSize: AppDmTheme.bannerButtonFontSize,
+                        fontSize: DmTheme.bannerButtonFontSize,
                       ),
                     ),
                   ),
@@ -245,10 +245,10 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
   Widget _composer() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        AppDmTheme.composerHorizontalPadding,
-        AppDmTheme.composerTopPadding,
-        AppDmTheme.composerHorizontalPadding,
-        AppDmTheme.composerBottomPadding,
+        DmTheme.composerHorizontalPadding,
+        DmTheme.composerTopPadding,
+        DmTheme.composerHorizontalPadding,
+        DmTheme.composerBottomPadding,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -256,10 +256,10 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
           Expanded(
             child: TextField(
               controller: _input,
-              minLines: AppDmTheme.composerMinLines,
-              maxLines: AppDmTheme.composerMaxLines,
-              maxLength: AppDmTheme.composerMaxLength,
-              style: const TextStyle(fontSize: AppDmTheme.composerFontSize),
+              minLines: DmTheme.composer.minLines,
+              maxLines: DmTheme.composer.maxLines,
+              maxLength: DmTheme.composer.maxLength,
+              style: const TextStyle(fontSize: DmTheme.composerFontSize),
               decoration: const InputDecoration(
                 hintText: '输入私信（测试数据，不会真的发送）',
                 counterText: '',
@@ -267,12 +267,12 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
               ),
             ),
           ),
-          const SizedBox(width: AppDmTheme.composerSendGap),
+          const SizedBox(width: DmTheme.composerSendGap),
           FilledButton(
             onPressed: _sending ? null : _send,
             child: const Text(
               '发送',
-              style: TextStyle(fontSize: AppDmTheme.composerSendFontSize),
+              style: TextStyle(fontSize: DmTheme.composerSendFontSize),
             ),
           ),
         ],
@@ -309,7 +309,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                       child: Text(
                         '还没有消息，打个招呼吧',
                         style: const TextStyle(
-                          fontSize: AppDmTheme.emptyChatFontSize,
+                          fontSize: DmTheme.emptyChatFontSize,
                         ),
                       ),
                     )
@@ -317,7 +317,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                       controller: _scroll,
                       reverse: true,
                       padding: const EdgeInsets.all(
-                        AppDmTheme.messageListPadding,
+                        DmTheme.messageListPadding,
                       ),
                       itemCount: shown.length + (start > 0 ? 1 : 0),
                       itemBuilder: (context, index) {
@@ -328,7 +328,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                             child: const Text(
                               '加载更早消息',
                               style: TextStyle(
-                                fontSize: AppDmTheme.loadOlderFontSize,
+                                fontSize: DmTheme.loadOlderFontSize,
                               ),
                             ),
                           );

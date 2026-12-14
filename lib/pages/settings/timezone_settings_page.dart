@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/timezone_service.dart';
-import '../../theme/app_colors.dart';
+import '../../theme/common/app_colors.dart';
 import '../../widgets/app_app_bar.dart';
 
 class TimezoneSettingsPage extends StatefulWidget {

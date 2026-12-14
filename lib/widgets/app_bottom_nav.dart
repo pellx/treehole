@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../theme/app_bottom_nav_theme.dart';
-import '../theme/app_colors.dart';
+import '../theme/common/bottom_nav_theme.dart';
+import '../theme/common/app_colors.dart';
 
 /// 应用底部导航栏：纯文字 tab + 中央发布按钮
 class AppBottomNav extends StatelessWidget {
@@ -29,8 +29,8 @@ class AppBottomNav extends StatelessWidget {
     final colors = Theme.of(context).extension<AppColors>()!;
     final isLight = Theme.of(context).brightness == Brightness.light;
     final bg = isLight
-        ? AppBottomNavTheme.backgroundLight
-        : AppBottomNavTheme.backgroundDark;
+        ? BottomNavTheme.backgroundLight
+        : BottomNavTheme.backgroundDark;
     final divider = colors.common.divider;
 
     return Container(
@@ -41,7 +41,7 @@ class AppBottomNav extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: AppBottomNavTheme.height,
+          height: BottomNavTheme.bar.height,
           child: Row(
             children: [
               _navItem(context, 0, labels[0]),
@@ -69,21 +69,21 @@ class AppBottomNav extends StatelessWidget {
         },
         child: Center(
           child: Badge(
-            alignment: AppBottomNavTheme.messageBadgeAlignment,
+            alignment: BottomNavTheme.messageBadge.alignment,
             largeSize: unreadCount > 0
-                ? AppBottomNavTheme.messageBadgeSize
-                : AppBottomNavTheme.messageBadgeDotSize,
+                ? BottomNavTheme.messageBadge.size
+                : BottomNavTheme.messageBadge.dotSize,
             textStyle: const TextStyle(
-              fontSize: AppBottomNavTheme.messageBadgeFontSize,
+              fontSize: BottomNavTheme.messageBadgeFontSize,
             ),
             padding: unreadCount > 0
                 ? const EdgeInsets.symmetric(
-                    horizontal: AppBottomNavTheme.messageBadgeHorizontalPadding,
+                    horizontal: BottomNavTheme.messageBadgeHorizontalPadding,
                   )
                 : EdgeInsets.zero,
             offset: const Offset(
-              AppBottomNavTheme.messageBadgeOffsetX,
-              AppBottomNavTheme.messageBadgeOffsetY,
+              BottomNavTheme.messageBadgeOffsetX,
+              BottomNavTheme.messageBadgeOffsetY,
             ),
             isLabelVisible: logicalIndex == 2 && (unreadCount > 0 || hasUnread),
             label: unreadCount > 0
@@ -92,15 +92,15 @@ class AppBottomNav extends StatelessWidget {
             child: Text(
               label,
               style: TextStyle(
-                fontSize: AppBottomNavTheme.labelFontSize,
-                fontWeight: AppBottomNavTheme.labelFontWeight,
+                fontSize: BottomNavTheme.bar.labelFontSize,
+                fontWeight: BottomNavTheme.bar.labelFontWeight,
                 color: selected
                     ? (isLight
-                          ? AppBottomNavTheme.selectedLabelLight
-                          : AppBottomNavTheme.selectedLabelDark)
+                          ? BottomNavTheme.colors.selectedLabelLight
+                          : BottomNavTheme.colors.selectedLabelDark)
                     : (isLight
-                          ? AppBottomNavTheme.unselectedLabelLight
-                          : AppBottomNavTheme.unselectedLabelDark),
+                          ? BottomNavTheme.colors.unselectedLabelLight
+                          : BottomNavTheme.colors.unselectedLabelDark),
               ),
             ),
           ),
@@ -112,8 +112,8 @@ class AppBottomNav extends StatelessWidget {
   Widget _publishButton(BuildContext context) {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final buttonColor = isLight
-        ? AppBottomNavTheme.publishButtonColorLight
-        : AppBottomNavTheme.publishButtonColorDark;
+        ? BottomNavTheme.publishButton.colorLight
+        : BottomNavTheme.publishButton.colorDark;
 
     return Expanded(
       child: GestureDetector(
@@ -124,15 +124,15 @@ class AppBottomNav extends StatelessWidget {
         },
         child: Center(
           child: Container(
-            width: AppBottomNavTheme.publishButtonWidth,
-            height: AppBottomNavTheme.publishButtonHeight,
+            width: BottomNavTheme.publishButton.width,
+            height: BottomNavTheme.publishButton.height,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(
-                AppBottomNavTheme.publishButtonBorderRadius,
+                BottomNavTheme.publishButton.borderRadius,
               ),
               border: Border.all(
                 color: buttonColor,
-                width: AppBottomNavTheme.publishButtonBorderWidth,
+                width: BottomNavTheme.publishButton.borderWidth,
               ),
             ),
             child: _plusIcon(buttonColor),
@@ -144,7 +144,7 @@ class AppBottomNav extends StatelessWidget {
 
   /// 自定义加号，线段粗细与边框完全一致
   Widget _plusIcon(Color color) {
-    final lineWidth = AppBottomNavTheme.publishButtonBorderWidth;
+    final lineWidth = BottomNavTheme.publishButton.borderWidth;
     final lineLength = 14.0;
     final radius = BorderRadius.circular(lineWidth / 2);
 

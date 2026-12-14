@@ -1,5 +1,5 @@
 name: image_cropper
-description: A Flutter plugin for Android, iOS and Web supports cropping images
+description: Treehole's image cropping plugin for Android and iOS.
 version: 11.0.0
 homepage: https://github.com/hnvn/flutter_image_cropper
 
@@ -15,16 +15,8 @@ flutter:
         pluginClass: ImageCropperPlugin
       ios:
         pluginClass: FLTImageCropperPlugin
-      web:
-        default_package: image_cropper_for_web
 
 dependencies:
   flutter:
     sdk: flutter
   image_cropper_platform_interface: ^8.0.0
-  image_cropper_for_web: ^7.0.0
-
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
-  plugin_platform_interface: ^2.1.8

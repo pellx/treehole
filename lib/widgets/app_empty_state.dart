@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_colors.dart';
+import '../theme/common/app_colors.dart';
 
 /// 统一空状态组件
 class AppEmptyState extends StatelessWidget {

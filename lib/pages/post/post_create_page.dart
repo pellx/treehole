@@ -9,16 +9,18 @@ import '../../config/post_limits.dart';
 import '../../models/post.dart';
 import '../../models/post_draft.dart';
 import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/image_overlay.dart';
+import '../../widgets/post/image_overlay.dart';
 import '../../widgets/live_pop_scope.dart';
 import '../../models/upload_result.dart';
-import '../../services/api.dart';
-import '../../services/device_credential_store.dart';
-import '../../services/session_service.dart';
+import '../../api/files/file_api.dart';
+import '../../api/posts/posts_api.dart';
+
+import '../../services/account/session_service.dart';
 import '../../services/storage.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_dimens.dart';
-import '../../theme/moderation_feedback.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/post/post_create_theme.dart';
+import '../../theme/settings/settings_theme.dart';
+import '../../services/moderation_feedback.dart';
 import '../account/register_page.dart';
 import '../settings/settings_navigation.dart';
 
@@ -84,7 +86,7 @@ class _PostCreatePageState extends State<PostCreatePage>
         AnimationController(
           vsync: this,
           duration: Duration(
-            milliseconds: AppDimens.postCreateContentExpandAnimMs,
+            milliseconds: PostCreateTheme.contentOverlay.expandAnimMs,
           ),
         )..addListener(() {
           if (mounted) setState(() {});
@@ -115,7 +117,7 @@ class _PostCreatePageState extends State<PostCreatePage>
     });
     if (msg != null) {
       _errorTimer = Timer(
-        Duration(milliseconds: AppDimens.postCreateErrorDismissMs),
+        Duration(milliseconds: PostCreateTheme.postCreate.errorDismissMs),
         () {
           if (mounted) {
             setState(() {
@@ -258,26 +260,37 @@ class _PostCreatePageState extends State<PostCreatePage>
       _errorMessage = null;
     });
 
-    // 上传不带 session / user_id（后端 DTO 禁止）；归属在发帖 v2 时由 session 落库
     // 并行上传。targets 与 futures 一一对应，用于完成回调中判断该文件
     // 是否仍被保留（上传期间用户可能已点叉删除，避免删除的结果“复活”）
     final targets = <_PickedFile>[];
     final futures = <Future<UploadResult?>>[];
     for (final img in pickedImages) {
       targets.add(img);
-      futures.add(ApiService.uploadFile(PostUploadType.image, File(img.path)));
+      futures.add(FileApi.uploadFile(PostUploadType.image, File(img.path)));
     }
     if (pickedAttachment != null) {
       targets.add(pickedAttachment);
       futures.add(
-        ApiService.uploadFile(
+        FileApi.uploadFile(
           PostUploadType.attachment,
           File(pickedAttachment.path),
         ),
       );
     }
 
-    final results = await Future.wait(futures);
+    late final List<UploadResult?> results;
+    try {
+      results = await Future.wait(futures);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _fileState = false;
+          _uploading = false;
+        });
+        _setError(getModerationMessage(e.toString()));
+      }
+      return;
+    }
     if (!mounted) return;
 
     final failed = results.any((e) => e == null);
@@ -286,7 +299,7 @@ class _PostCreatePageState extends State<PostCreatePage>
         _fileState = false;
         _uploading = false;
       });
-      _setError(getModerationMessage(ApiService.lastError ?? '上传失败，请重试'));
+      _setError(getModerationMessage('上传失败，请重试'));
       return;
     }
 
@@ -363,7 +376,7 @@ class _PostCreatePageState extends State<PostCreatePage>
       });
     }
     _errorTimer = Timer(
-      Duration(milliseconds: AppDimens.postCreateToastDismissMs),
+      Duration(milliseconds: PostCreateTheme.postCreate.toastDismissMs),
       () {
         if (mounted) {
           setState(() {
@@ -389,15 +402,6 @@ class _PostCreatePageState extends State<PostCreatePage>
     });
 
     // v2 发帖：session 必带；署名作者由后端按 session 解析，body 不带 author / user_id
-    final sessionId = await DeviceCredentialStore.getSessionId();
-    final sessionSecret = await DeviceCredentialStore.getSessionSecret();
-    if (sessionId == null ||
-        sessionSecret == null ||
-        sessionSecret.isEmpty) {
-      setState(() => _submitting = false);
-      _setError('登录状态已失效，请重新登录');
-      return;
-    }
     final draft = PostDraft(
       title: title,
       content: _contentController.text,
@@ -405,18 +409,17 @@ class _PostCreatePageState extends State<PostCreatePage>
       uploaded: _uploaded,
     );
 
-    final post = await ApiService.createPost(
-      draft,
-      sessionId: sessionId,
-      sessionSecret: sessionSecret,
-    );
-    if (!mounted) return;
-
-    setState(() => _submitting = false);
-    if (post == null) {
-      _setError(getModerationMessage(ApiService.lastError ?? '发布失败'));
+    try {
+      await PostsApi.createPost(draft);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _submitting = false);
+        _setError(getModerationMessage(e.toString()));
+      }
       return;
     }
+    if (!mounted) return;
+    setState(() => _submitting = false);
     HapticFeedback.mediumImpact();
     await PostStorage.clearPostDraft();
     if (!mounted) return;
@@ -556,22 +559,34 @@ class _PostCreatePageState extends State<PostCreatePage>
     });
     // targets 与 futures 一一对应；补传期间用户也可能删除文件，完成时按
     // identity 校验该文件是否仍被保留，避免已删除的上传结果“复活”
-    final targets = <_PickedFile>[...images, if (attachment != null) attachment];
+    final targets = <_PickedFile>[
+      ...images,
+      if (attachment != null) attachment,
+    ];
     final futures = <Future<UploadResult?>>[
       for (final img in images)
-        ApiService.uploadFile(PostUploadType.image, File(img.path)),
+        FileApi.uploadFile(PostUploadType.image, File(img.path)),
       if (attachment != null)
-        ApiService.uploadFile(
-          PostUploadType.attachment,
-          File(attachment.path),
-        ),
+        FileApi.uploadFile(PostUploadType.attachment, File(attachment.path)),
     ];
-    final results = await Future.wait(futures);
+    late final List<UploadResult?> results;
+    try {
+      results = await Future.wait(futures);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _fileState = false;
+          _uploading = false;
+        });
+        _setError(getModerationMessage(e.toString()));
+      }
+      return;
+    }
     if (!mounted) return;
     final failed = results.any((e) => e == null);
     if (failed) {
       setState(() => _uploading = false);
-      _setError(getModerationMessage(ApiService.lastError ?? '上传失败，请重试'));
+      _setError(getModerationMessage('上传失败，请重试'));
       return;
     }
     setState(() {
@@ -633,7 +648,7 @@ class _PostCreatePageState extends State<PostCreatePage>
     final hasFiles = _images.isNotEmpty || _attachment != null;
     final needsExpand =
         _contentController.text.length >
-        AppDimens.postCreateExpandThresholdChars;
+        PostCreateTheme.expandButton.thresholdChars;
 
     // canPop 实时求值：预览打开时返回只关预览；内容编辑器展开时先收起；
     // 有未提交内容时弹出暂存询问。真正的退出动作统一走 _handleExitIntent
@@ -663,40 +678,40 @@ class _PostCreatePageState extends State<PostCreatePage>
                     },
                     child: ListView(
                       padding: EdgeInsets.symmetric(
-                        vertical: AppDimens.postCreatePagePadding,
+                        vertical: PostCreateTheme.postCreate.pagePadding,
                       ),
                       children: [
                         // 第一部分：椭圆输入区
                         Padding(
                           padding: EdgeInsets.symmetric(
-                            horizontal: AppDimens.postCreatePagePadding,
+                            horizontal: PostCreateTheme.postCreate.pagePadding,
                           ),
                           child: _inputCard(colors),
                         ),
-                        SizedBox(height: AppDimens.postCreateSectionGap),
+                        SizedBox(height: PostCreateTheme.postCreate.sectionGap),
                         // 预览区（与内容栏同距屏幕边缘）
                         if (hasFiles)
                           Padding(
                             padding: EdgeInsets.symmetric(
-                              horizontal: AppDimens.postCreatePagePadding,
+                              horizontal: PostCreateTheme.postCreate.pagePadding,
                             ),
                             child: _previewArea(colors),
                           ),
                         if (hasFiles)
                           Padding(
                             padding: EdgeInsets.symmetric(
-                              horizontal: AppDimens.postCreatePagePadding,
+                              horizontal: PostCreateTheme.postCreate.pagePadding,
                             ),
                             child: Container(
-                              height: AppDimens.postCreatePreviewDividerHeight,
+                              height: PostCreateTheme.postActions.previewDividerHeight,
                               color: colors.postCreate.previewDivider,
                             ),
                           ),
-                        SizedBox(height: AppDimens.postCreatePreviewGap),
+                        SizedBox(height: PostCreateTheme.postActions.previewGap),
                         // 第二部分：按钮行
                         Padding(
                           padding: EdgeInsets.symmetric(
-                            horizontal: AppDimens.postCreateButtonRowPaddingH,
+                            horizontal: PostCreateTheme.postActions.buttonRowPaddingH,
                           ),
                           child: _buttonRow(colors, hasFiles, needsExpand),
                         ),
@@ -729,22 +744,22 @@ class _PostCreatePageState extends State<PostCreatePage>
     final progress = _contentExpandCtrl.value;
     final screenSize = MediaQuery.of(context).size;
     final safeTop = MediaQuery.of(context).padding.top;
-    final topBarH = AppDimens.settingsBarHeight + safeTop;
+    final topBarH = SettingsTheme.settingsBarHeight + safeTop;
 
     final startRect = _contentStartRect ?? Rect.zero;
     final endRect = Rect.fromLTRB(
       0,
-      topBarH + AppDimens.postCreateContentExpandedTopGap,
+      topBarH + PostCreateTheme.contentOverlay.expandedTopGap,
       screenSize.width,
       screenSize.height,
     );
 
     final currentRect = Rect.lerp(startRect, endRect, progress)!;
-    final overlayOpacity = progress * AppDimens.postCreateContentOverlayOpacity;
+    final overlayOpacity = progress * PostCreateTheme.contentOverlay.overlayOpacity;
     // 进度 < 8% 时保持原宽度（展开开头/收起末尾），>= 8% 切到目标宽度
     final textPadding =
-        progress < AppDimens.postCreateContentCollapseWidthSwitchT
-        ? AppDimens.postCreateContentExpandedTextHPadding
+        progress < PostCreateTheme.contentOverlay.collapseWidthSwitchT
+        ? PostCreateTheme.contentOverlay.expandedTextHPadding
         : 0.0;
 
     return Stack(
@@ -781,7 +796,7 @@ class _PostCreatePageState extends State<PostCreatePage>
                     decoration: BoxDecoration(
                       color: colors.postCreate.fieldBg,
                       borderRadius: BorderRadius.circular(
-                        AppDimens.postCreateContentExpandedRadius,
+                        PostCreateTheme.contentOverlay.expandedRadius,
                       ),
                     ),
                     clipBehavior: Clip.hardEdge,
@@ -790,16 +805,15 @@ class _PostCreatePageState extends State<PostCreatePage>
                         // 文本顶部位置平滑动画：从贴近顶部过渡到按钮下方
                         Padding(
                           padding: EdgeInsets.fromLTRB(
-                            AppDimens.postCreateContentExpandedTextLeftEnd +
+                            PostCreateTheme.contentOverlay.expandedTextLeftEnd +
                                 textPadding,
-                            AppDimens.postCreateContentExpandedTextTopStart +
-                                (AppDimens.settingsBarHeight -
-                                        AppDimens
-                                            .postCreateContentExpandedTextTopStart) *
+                            PostCreateTheme.contentOverlay.expandedTextTopStart +
+                                (SettingsTheme.settingsBarHeight -
+                                        PostCreateTheme.contentOverlay.expandedTextTopStart) *
                                     progress,
-                            AppDimens.postCreateContentExpandedPadding +
+                            PostCreateTheme.contentOverlay.expandedPadding +
                                 textPadding,
-                            AppDimens.postCreateContentExpandedPadding + 8,
+                            PostCreateTheme.contentOverlay.expandedPadding + 8,
                           ),
                           child: TextField(
                             controller: _contentController,
@@ -810,7 +824,7 @@ class _PostCreatePageState extends State<PostCreatePage>
                             cursorColor: colors.common.onSurface,
                             style: const TextStyle(
                               fontSize:
-                                  AppDimens.postCreateContentLabelFontSizeLarge,
+                                  PostCreateTheme.postCreateContentLabelFontSizeLarge,
                               color: null,
                               height: 1.5,
                             ),
@@ -831,14 +845,13 @@ class _PostCreatePageState extends State<PostCreatePage>
                             opacity: progress > 0.5 ? 1.0 : 0.0,
                             duration: Duration.zero,
                             child: SizedBox(
-                              height: AppDimens.settingsBarHeight,
+                              height: SettingsTheme.settingsBarHeight,
                               child: Row(
                                 children: [
                                   IconButton(
                                     icon: Icon(
                                       Icons.keyboard_arrow_down,
-                                      size: AppDimens
-                                          .postCreateContentCollapseIconSize,
+                                      size: PostCreateTheme.contentOverlay.collapseIconSize,
                                       color:
                                           colors.postCreate.contentCollapseIcon,
                                     ),
@@ -868,7 +881,7 @@ class _PostCreatePageState extends State<PostCreatePage>
       child: SafeArea(
         bottom: false,
         child: SizedBox(
-          height: AppDimens.settingsBarHeight,
+          height: SettingsTheme.settingsBarHeight,
           child: Row(
             children: [
               IconButton(
@@ -881,7 +894,7 @@ class _PostCreatePageState extends State<PostCreatePage>
               const Spacer(),
               Padding(
                 padding: EdgeInsets.only(
-                  right: AppDimens.postCreateSubmitMarginRight,
+                  right: PostCreateTheme.postCreate.submitMarginRight,
                 ),
                 child: _submitButton(canSubmit),
               ),
@@ -910,11 +923,11 @@ class _PostCreatePageState extends State<PostCreatePage>
     return Container(
       decoration: BoxDecoration(
         color: colors.postCreate.fieldBg,
-        borderRadius: BorderRadius.circular(AppDimens.postCreateInputRadius),
-        border: AppDimens.postCreateInputBorderWidth > 0
+        borderRadius: BorderRadius.circular(PostCreateTheme.postInput.radius),
+        border: PostCreateTheme.postInput.borderWidth > 0
             ? Border.all(
                 color: colors.postCreate.divider,
-                width: AppDimens.postCreateInputBorderWidth,
+                width: PostCreateTheme.postInput.borderWidth,
               )
             : null,
       ),
@@ -927,10 +940,10 @@ class _PostCreatePageState extends State<PostCreatePage>
           // 分隔线
           Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: AppDimens.postCreateDividerIndent,
+              horizontal: PostCreateTheme.postInput.dividerIndent,
             ),
             child: Container(
-              height: AppDimens.postCreateDividerThickness,
+              height: PostCreateTheme.postInput.dividerThickness,
               color: colors.postCreate.divider,
             ),
           ),
@@ -944,7 +957,7 @@ class _PostCreatePageState extends State<PostCreatePage>
   Widget _titleField(AppColors colors) {
     final hasText = _titleController.text.isNotEmpty;
     final float = _titleFocused || hasText;
-    final animMs = AppDimens.postCreateLabelAnimMs;
+    final animMs = PostCreateTheme.titleLabel.animMs;
     final curve = Curves.easeOut;
     return GestureDetector(
       onTap: () async {
@@ -956,9 +969,9 @@ class _PostCreatePageState extends State<PostCreatePage>
         }
       },
       child: Container(
-        height: AppDimens.postCreateTitleMinHeight,
+        height: PostCreateTheme.postInput.titleMinHeight,
         padding: EdgeInsets.symmetric(
-          horizontal: AppDimens.postCreateInputPaddingH,
+          horizontal: PostCreateTheme.postInput.paddingH,
         ),
         child: Stack(
           clipBehavior: Clip.none,
@@ -967,19 +980,19 @@ class _PostCreatePageState extends State<PostCreatePage>
             AnimatedPositioned(
               duration: Duration(milliseconds: animMs),
               curve: curve,
-              left: AppDimens.postCreateLabelFloatDx,
+              left: PostCreateTheme.titleLabel.floatDx,
               top: float
-                  ? AppDimens.postCreateLabelFloatDy + 12
-                  : AppDimens.postCreateLabelRestDy +
-                        (AppDimens.postCreateTitleMinHeight - 20) / 2 -
+                  ? PostCreateTheme.titleLabel.floatDy + 12
+                  : PostCreateTheme.titleLabel.restDy +
+                        (PostCreateTheme.postInput.titleMinHeight - 20) / 2 -
                         12,
               child: AnimatedDefaultTextStyle(
                 duration: Duration(milliseconds: animMs),
                 curve: curve,
                 style: TextStyle(
                   fontSize: float
-                      ? AppDimens.postCreateLabelFontSizeSmall
-                      : AppDimens.postCreateLabelFontSizeLarge,
+                      ? PostCreateTheme.titleLabel.fontSizeSmall
+                      : PostCreateTheme.titleLabel.fontSizeLarge,
                   color: float
                       ? colors.postCreate.titleLabelFloat
                       : colors.postCreate.titleLabelRest,
@@ -995,14 +1008,14 @@ class _PostCreatePageState extends State<PostCreatePage>
                 left: 0,
                 right: 0,
                 top: float
-                    ? AppDimens.postCreateLabelFloatDy + 28
-                    : AppDimens.postCreateLabelRestDy + 14,
+                    ? PostCreateTheme.titleLabel.floatDy + 28
+                    : PostCreateTheme.titleLabel.restDy + 14,
                 child: TextField(
                   controller: _titleController,
                   focusNode: _titleFocus,
                   cursorColor: colors.common.onSurface,
                   style: TextStyle(
-                    fontSize: AppDimens.postCreateLabelFontSizeLarge,
+                    fontSize: PostCreateTheme.titleLabel.fontSizeLarge,
                     color: colors.common.onSurface,
                   ),
                   decoration: const InputDecoration(
@@ -1021,11 +1034,11 @@ class _PostCreatePageState extends State<PostCreatePage>
   Widget _contentField(AppColors colors, {Key? key}) {
     final hasText = _contentController.text.isNotEmpty;
     final float = _contentFocused || hasText;
-    final animMs = AppDimens.postCreateContentLabelAnimMs;
+    final animMs = PostCreateTheme.contentLabel.animMs;
     final curve = Curves.easeOut;
     final topMargin = float
-        ? AppDimens.postCreateContentLabelFloatDy + 22
-        : (AppDimens.postCreateContentLabelRestDy + 14)
+        ? PostCreateTheme.contentLabel.floatDy + 22
+        : (PostCreateTheme.contentLabel.restDy + 14)
               .clamp(0.0, double.infinity)
               .toDouble();
 
@@ -1043,11 +1056,11 @@ class _PostCreatePageState extends State<PostCreatePage>
         child: LayoutBuilder(
           builder: (context, constraints) {
             final textWidth =
-                constraints.maxWidth - AppDimens.postCreateInputPaddingH * 2;
+                constraints.maxWidth - PostCreateTheme.postInput.paddingH * 2;
             final height = _contentFieldHeight(textWidth, topMargin);
             final textHeight =
-                (height - topMargin - AppDimens.postCreateInputPaddingV * 2)
-                    .clamp(24.0, AppDimens.postCreateContentMaxHeight)
+                (height - topMargin - PostCreateTheme.postInput.paddingV * 2)
+                    .clamp(24.0, PostCreateTheme.postInput.contentMaxHeight)
                     .toDouble();
 
             return AnimatedContainer(
@@ -1055,10 +1068,10 @@ class _PostCreatePageState extends State<PostCreatePage>
               curve: curve,
               height: height,
               padding: EdgeInsets.fromLTRB(
-                AppDimens.postCreateInputPaddingH,
-                AppDimens.postCreateInputPaddingV,
-                AppDimens.postCreateInputPaddingH,
-                AppDimens.postCreateInputPaddingV,
+                PostCreateTheme.postInput.paddingH,
+                PostCreateTheme.postInput.paddingV,
+                PostCreateTheme.postInput.paddingH,
+                PostCreateTheme.postInput.paddingV,
               ),
               clipBehavior: Clip.hardEdge,
               decoration: const BoxDecoration(),
@@ -1068,19 +1081,19 @@ class _PostCreatePageState extends State<PostCreatePage>
                   AnimatedPositioned(
                     duration: Duration(milliseconds: animMs),
                     curve: curve,
-                    left: AppDimens.postCreateContentLabelFloatDx,
+                    left: PostCreateTheme.contentLabel.floatDx,
                     top: float
-                        ? AppDimens.postCreateContentLabelFloatDy + 8
-                        : AppDimens.postCreateContentLabelRestDy +
-                              (AppDimens.postCreateContentMinHeight - 20) / 2 -
+                        ? PostCreateTheme.contentLabel.floatDy + 8
+                        : PostCreateTheme.contentLabel.restDy +
+                              (PostCreateTheme.postInput.contentMinHeight - 20) / 2 -
                               12,
                     child: AnimatedDefaultTextStyle(
                       duration: Duration(milliseconds: animMs),
                       curve: curve,
                       style: TextStyle(
                         fontSize: float
-                            ? AppDimens.postCreateContentLabelFontSizeSmall
-                            : AppDimens.postCreateContentLabelFontSizeLarge,
+                            ? PostCreateTheme.contentLabel.fontSizeSmall
+                            : PostCreateTheme.postCreateContentLabelFontSizeLarge,
                         color: float
                             ? colors.postCreate.contentLabelFloat
                             : colors.postCreate.contentLabelRest,
@@ -1109,7 +1122,7 @@ class _PostCreatePageState extends State<PostCreatePage>
                           textAlignVertical: TextAlignVertical.top,
                           style: TextStyle(
                             fontSize:
-                                AppDimens.postCreateContentLabelFontSizeLarge,
+                                PostCreateTheme.postCreateContentLabelFontSizeLarge,
                             color: colors.common.onSurface,
                             height: 1.4,
                           ),
@@ -1132,14 +1145,14 @@ class _PostCreatePageState extends State<PostCreatePage>
 
   double _contentFieldHeight(double textWidth, double topMargin) {
     if (_contentController.text.isEmpty) {
-      return AppDimens.postCreateContentMinHeight;
+      return PostCreateTheme.postInput.contentMinHeight;
     }
 
     final painter = TextPainter(
       text: TextSpan(
         text: _contentController.text,
         style: const TextStyle(
-          fontSize: AppDimens.postCreateContentLabelFontSizeLarge,
+          fontSize: PostCreateTheme.postCreateContentLabelFontSizeLarge,
           height: 1.4,
         ),
       ),
@@ -1147,10 +1160,10 @@ class _PostCreatePageState extends State<PostCreatePage>
     )..layout(maxWidth: textWidth.clamp(1.0, double.infinity));
 
     final wantedHeight =
-        topMargin + painter.height + AppDimens.postCreateInputPaddingV * 2 + 16;
+        topMargin + painter.height + PostCreateTheme.postInput.paddingV * 2 + 16;
     return wantedHeight.clamp(
-      AppDimens.postCreateContentMinHeight,
-      AppDimens.postCreateContentMaxHeight,
+      PostCreateTheme.postInput.contentMinHeight,
+      PostCreateTheme.postInput.contentMaxHeight,
     );
   }
 
@@ -1211,7 +1224,7 @@ class _PostCreatePageState extends State<PostCreatePage>
       );
     }
     return Padding(
-      padding: EdgeInsets.only(bottom: AppDimens.postCreatePreviewGap),
+      padding: EdgeInsets.only(bottom: PostCreateTheme.postActions.previewGap),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: widgets,
@@ -1282,7 +1295,7 @@ class _PostCreatePageState extends State<PostCreatePage>
             fillColor: colors.postCreate.fieldBg,
             borderColor: colors.postCreate.uploadBtnBorder,
           ),
-        if (registered) SizedBox(width: AppDimens.postCreateActionRowGap),
+        if (registered) SizedBox(width: PostCreateTheme.postActions.actionRowGap),
         if (hasFiles)
           _iconOnlyButton(
             icon: Icons.delete_outline,
@@ -1291,10 +1304,10 @@ class _PostCreatePageState extends State<PostCreatePage>
             fillColor: colors.postCreate.fieldBg,
             borderColor: colors.postCreate.deleteBtnBorder,
           ),
-        if (hasFiles) SizedBox(width: AppDimens.postCreateActionRowGap),
+        if (hasFiles) SizedBox(width: PostCreateTheme.postActions.actionRowGap),
         const Spacer(),
         if (needsExpand) _expandButton(colors),
-        if (needsExpand) SizedBox(width: AppDimens.postCreateActionRowGap),
+        if (needsExpand) SizedBox(width: PostCreateTheme.postActions.actionRowGap),
         _iconOnlyButton(
           icon: _hasAuthor ? Icons.person : Icons.person_outline,
           onTap: _toggleAuthor,
@@ -1323,7 +1336,7 @@ class _PostCreatePageState extends State<PostCreatePage>
     double? borderWidth,
     double? iconSize,
   }) {
-    final w = size ?? AppDimens.postCreateActionButtonSize;
+    final w = size ?? PostCreateTheme.actionButton.size;
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -1332,17 +1345,17 @@ class _PostCreatePageState extends State<PostCreatePage>
         alignment: Alignment.center,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(
-            radius ?? AppDimens.postCreateActionButtonRadius,
+            radius ?? PostCreateTheme.actionButton.radius,
           ),
           color: fillColor,
           border: Border.all(
             color: borderColor,
-            width: borderWidth ?? AppDimens.postCreateActionButtonBorderWidth,
+            width: borderWidth ?? PostCreateTheme.actionButton.borderWidth,
           ),
         ),
         child: Icon(
           icon,
-          size: iconSize ?? AppDimens.postCreateActionButtonIconSize,
+          size: iconSize ?? PostCreateTheme.actionButton.iconSize,
           color: iconColor,
         ),
       ),
@@ -1356,10 +1369,10 @@ class _PostCreatePageState extends State<PostCreatePage>
       iconColor: colors.postCreate.expandBtnIcon,
       fillColor: colors.postCreate.fieldBg,
       borderColor: colors.postCreate.expandBtnBorder,
-      size: AppDimens.postCreateExpandButtonSize,
-      radius: AppDimens.postCreateExpandButtonRadius,
-      borderWidth: AppDimens.postCreateExpandButtonBorderWidth,
-      iconSize: AppDimens.postCreateExpandButtonIconSize,
+      size: PostCreateTheme.expandButton.size,
+      radius: PostCreateTheme.expandButton.radius,
+      borderWidth: PostCreateTheme.expandButton.borderWidth,
+      iconSize: PostCreateTheme.expandButton.iconSize,
     );
   }
 
@@ -1367,7 +1380,7 @@ class _PostCreatePageState extends State<PostCreatePage>
 
   Widget _submitButton(bool canSubmit) {
     return SizedBox(
-      height: AppDimens.postCreateSubmitHeight,
+      height: PostCreateTheme.submit.height,
       child: ElevatedButton(
         onPressed: canSubmit ? _submit : null,
         style: ElevatedButton.styleFrom(
@@ -1381,15 +1394,15 @@ class _PostCreatePageState extends State<PostCreatePage>
           minimumSize: Size.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           padding: EdgeInsets.symmetric(
-            horizontal: AppDimens.postCreateSubmitHPadding,
+            horizontal: PostCreateTheme.submit.horizontalPadding,
             vertical: 0,
           ),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(
-              AppDimens.postCreateSubmitRadius,
+              PostCreateTheme.submit.radius,
             ),
           ),
-          textStyle: TextStyle(fontSize: AppDimens.postCreateSubmitFontSize),
+          textStyle: TextStyle(fontSize: PostCreateTheme.submit.fontSize),
         ),
         child: _submitting || _uploading
             ? const SizedBox(
@@ -1426,8 +1439,8 @@ class _PreviewThumb extends StatelessWidget {
       child: Stack(
         children: [
           SizedBox(
-            width: AppDimens.postCreatePreviewThumbSize,
-            height: AppDimens.postCreatePreviewThumbSize,
+            width: PostCreateTheme.postActions.previewThumbSize,
+            height: PostCreateTheme.postActions.previewThumbSize,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(6),
               child: Image.file(File(path), fit: BoxFit.cover),

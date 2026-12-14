@@ -7,20 +7,21 @@ import 'package:flutter/services.dart';
 import '../../models/comment.dart';
 import '../../models/post.dart';
 import '../../models/post_meta.dart';
-import '../../services/api.dart';
+import '../../services/post_service.dart';
+import '../../api/files/file_api.dart';
 import '../../services/storage.dart';
 import '../../services/startup_posts.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_dimens.dart';
-import '../../theme/app_square_refresh_theme.dart';
-import '../../theme/app_square_top_bar_theme.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/common/layout_theme.dart';
+import '../../theme/square/square_refresh_theme.dart';
+import '../../theme/square/square_top_bar_theme.dart';
 import '../../widgets/app_empty_state.dart';
 import '../../widgets/app_error_state.dart';
 import '../../widgets/app_loading_indicator.dart';
 import '../../widgets/app_toast.dart';
-import '../../widgets/image_overlay.dart';
+import '../../widgets/post/image_overlay.dart';
 import '../../widgets/live_pop_scope.dart';
-import '../../widgets/post_card.dart';
+import '../../widgets/post/post_card.dart';
 import '../search/search_page.dart';
 
 part 'square_page_state.dart';
@@ -37,8 +38,8 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
   Widget build(BuildContext context) {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final topBarBg = isLight
-        ? AppSquareTopBarTheme.backgroundLight
-        : AppSquareTopBarTheme.backgroundDark;
+        ? SquareTopBarTheme.background.light
+        : SquareTopBarTheme.background.dark;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -133,10 +134,10 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
             topBar,
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
-                AppDimens.listPaddingLeft,
-                AppSquareTopBarTheme.postListTopSpacing,
-                AppDimens.listPaddingRight,
-                AppDimens.listPaddingBottom,
+                LayoutTheme.list.paddingLeft,
+                SquareTopBarTheme.postListTopSpacing,
+                LayoutTheme.list.paddingRight,
+                LayoutTheme.list.paddingBottom,
               ),
               sliver: SliverList(
                 delegate: SliverChildListDelegate(
@@ -178,7 +179,7 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
         Positioned(
           left: 0,
           right: 0,
-          top: AppSquareTopBarTheme.height,
+          top: SquareTopBarTheme.tab.height,
           bottom: 0,
           child: RawGestureDetector(
             behavior: HitTestBehavior.translucent,
@@ -210,27 +211,27 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
         ),
         Positioned(
           left:
-              -AppSquareRefreshTheme.ballSize +
-              (AppSquareRefreshTheme.ballSize +
-                      AppSquareRefreshTheme.ballLeftFinalInset) *
+              -SquareRefreshTheme.ball.size +
+              (SquareRefreshTheme.ball.size +
+                      SquareRefreshTheme.ball.leftFinalInset) *
                   progress,
           top:
-              -AppSquareRefreshTheme.ballSize +
-              (AppSquareRefreshTheme.ballSize +
-                      AppSquareRefreshTheme.ballTopFinalInset) *
+              -SquareRefreshTheme.ball.size +
+              (SquareRefreshTheme.ball.size +
+                      SquareRefreshTheme.ball.topFinalInset) *
                   progress,
           child: Opacity(
             opacity: progress,
             child: Container(
-              width: AppSquareRefreshTheme.ballSize,
-              height: AppSquareRefreshTheme.ballSize,
+              width: SquareRefreshTheme.ball.size,
+              height: SquareRefreshTheme.ball.size,
               decoration: BoxDecoration(
                 color: colors.common.surface,
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
                     color: colors.common.onSurface.withValues(
-                      alpha: AppSquareRefreshTheme.shadowOpacity,
+                      alpha: SquareRefreshTheme.ball.shadowOpacity,
                     ),
                     blurRadius: 8,
                     offset: const Offset(2, 2),
@@ -240,17 +241,17 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
               child: Center(
                 child: _leftRefreshing
                     ? SizedBox(
-                        width: AppSquareRefreshTheme.indicatorSize,
-                        height: AppSquareRefreshTheme.indicatorSize,
+                        width: SquareRefreshTheme.indicator.size,
+                        height: SquareRefreshTheme.indicator.size,
                         child: CircularProgressIndicator(
                           strokeWidth:
-                              AppSquareRefreshTheme.indicatorStrokeWidth,
+                              SquareRefreshTheme.indicator.strokeWidth,
                           color: colors.common.green,
                         ),
                       )
                     : Icon(
                         Icons.refresh,
-                        size: AppSquareRefreshTheme.iconSize,
+                        size: SquareRefreshTheme.ball.iconSize,
                         color: colors.common.green,
                       ),
               ),
@@ -265,8 +266,8 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
   Widget _buildTopBar(AppColors colors, Color onSurface) {
     final isLight = Theme.of(context).brightness == Brightness.light;
     final topBarBg = isLight
-        ? AppSquareTopBarTheme.backgroundLight
-        : AppSquareTopBarTheme.backgroundDark;
+        ? SquareTopBarTheme.background.light
+        : SquareTopBarTheme.background.dark;
 
     return SliverPersistentHeader(
       pinned: true,
@@ -288,7 +289,7 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal:
-                                AppSquareTopBarTheme.itemHorizontalPadding,
+                                SquareTopBarTheme.itemHorizontalPadding,
                           ),
                           alignment: Alignment.bottomCenter,
                           child: Column(
@@ -297,11 +298,10 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
                               Text(
                                 label,
                                 style: TextStyle(
-                                  fontSize: AppSquareTopBarTheme.fontSize,
+                                  fontSize: SquareTopBarTheme.tab.fontSize,
                                   fontWeight: selected
-                                      ? AppSquareTopBarTheme.selectedFontWeight
-                                      : AppSquareTopBarTheme
-                                            .unselectedFontWeight,
+                                      ? SquareTopBarTheme.tab.selectedFontWeight
+                                      : SquareTopBarTheme.tab.unselectedFontWeight,
                                   color: selected
                                       ? colors.common.green
                                       : onSurface.withValues(alpha: 0.7),
@@ -309,23 +309,23 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
                               ),
                               SizedBox(
                                 height:
-                                    AppSquareTopBarTheme.indicatorTopSpacing,
+                                    SquareTopBarTheme.indicator.topSpacing,
                               ),
                               Container(
-                                width: AppSquareTopBarTheme.indicatorWidth,
-                                height: AppSquareTopBarTheme.indicatorHeight,
+                                width: SquareTopBarTheme.indicator.width,
+                                height: SquareTopBarTheme.indicator.height,
                                 decoration: BoxDecoration(
                                   color: selected
                                       ? colors.common.green
                                       : Colors.transparent,
                                   borderRadius: BorderRadius.circular(
-                                    AppSquareTopBarTheme.indicatorBorderRadius,
+                                    SquareTopBarTheme.indicator.borderRadius,
                                   ),
                                 ),
                               ),
                               SizedBox(
                                 height:
-                                    AppSquareTopBarTheme.indicatorBottomSpacing,
+                                    SquareTopBarTheme.indicator.bottomSpacing,
                               ),
                             ],
                           ),
@@ -337,21 +337,21 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
               ),
               Padding(
                 padding: const EdgeInsets.only(
-                  right: AppSquareTopBarTheme.searchIconRightInset,
+                  right: SquareTopBarTheme.searchIconRightInset,
                 ),
                 child: IconButton(
                   constraints: BoxConstraints.tightFor(
-                    width: AppSquareTopBarTheme.height,
-                    height: AppSquareTopBarTheme.height,
+                    width: SquareTopBarTheme.tab.height,
+                    height: SquareTopBarTheme.tab.height,
                   ),
                   padding: const EdgeInsets.only(
-                    top: AppSquareTopBarTheme.searchIconTopPadding,
-                    bottom: AppSquareTopBarTheme.searchIconBottomPadding,
+                    top: SquareTopBarTheme.searchIconTopPadding,
+                    bottom: SquareTopBarTheme.searchIconBottomPadding,
                   ),
                   icon: Icon(
                     Icons.search,
                     color: onSurface,
-                    size: AppSquareTopBarTheme.searchIconSize,
+                    size: SquareTopBarTheme.searchIconSize,
                   ),
                   onPressed: () => Navigator.of(
                     context,
@@ -462,10 +462,10 @@ class _PinnedHeaderDelegate extends SliverPersistentHeaderDelegate {
   }
 
   @override
-  double get maxExtent => AppSquareTopBarTheme.height;
+  double get maxExtent => SquareTopBarTheme.tab.height;
 
   @override
-  double get minExtent => AppSquareTopBarTheme.height;
+  double get minExtent => SquareTopBarTheme.tab.height;
 
   @override
   bool shouldRebuild(covariant _PinnedHeaderDelegate oldDelegate) {

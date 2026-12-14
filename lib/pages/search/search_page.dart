@@ -4,19 +4,19 @@ import 'package:flutter/services.dart';
 import '../../models/comment.dart';
 import '../../models/post.dart';
 import '../../models/post_meta.dart';
-import '../../services/api.dart';
+import '../../services/post_service.dart';
 import '../../services/storage.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_dimens.dart';
-import '../../theme/app_search_theme.dart';
-import '../../theme/app_square_top_bar_theme.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/common/layout_theme.dart';
+import '../../theme/search/search_theme.dart';
+import '../../theme/square/square_top_bar_theme.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_empty_state.dart';
 import '../../widgets/app_error_state.dart';
 import '../../widgets/app_loading_indicator.dart';
-import '../../widgets/image_overlay.dart';
+import '../../widgets/post/image_overlay.dart';
 import '../../widgets/live_pop_scope.dart';
-import '../../widgets/post_card.dart';
+import '../../widgets/post/post_card.dart';
 
 /// 搜索页：顶部输入栏 + 搜索历史
 class SearchPage extends StatefulWidget {
@@ -96,7 +96,7 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _refreshPostComments(Post post) async {
     List<int> newIds;
     try {
-      final fresh = await ApiService.getPostV2(post.id);
+      final fresh = await PostService.getPostV2(post.id);
       if (fresh != null) {
         await PostStorage.savePost(fresh);
         final idx = _posts.indexWhere((p) => p.id == post.id);
@@ -126,7 +126,7 @@ class _SearchPageState extends State<SearchPage> {
     }
 
     final futures = missingIds.map((id) async {
-      final cmt = await ApiService.getComment(id);
+      final cmt = await PostService.getComment(id);
       if (cmt != null) await PostStorage.saveComment(cmt);
       return cmt;
     });
@@ -279,7 +279,7 @@ class _SearchPageState extends State<SearchPage> {
       final category = _selectedCategoryIndex == 0
           ? null
           : _categories[_selectedCategoryIndex];
-      final result = await ApiService.getIdListV2(
+      final result = await PostService.getIdListV2(
         search: _query.isEmpty ? null : _query,
         category: category,
         dateStart: _customStart != null ? _formatDateIso(_customStart!) : null,
@@ -309,7 +309,7 @@ class _SearchPageState extends State<SearchPage> {
       final posts = <Post>[];
       await Future.wait(
         ids.map((id) async {
-          final post = await ApiService.getPostV2(id);
+          final post = await PostService.getPostV2(id);
           if (post != null) posts.add(post);
         }),
       );
@@ -397,9 +397,9 @@ class _SearchPageState extends State<SearchPage> {
                       if ((_query.isNotEmpty || _searchCommitted) &&
                           _filterPanelExpanded)
                         Positioned(
-                          top: AppSearchTheme.filterPanelOverlayTop,
-                          left: AppSearchTheme.filterPanelOverlayLeft,
-                          right: AppSearchTheme.filterPanelOverlayRight,
+                          top: SearchTheme.filterPanel.overlayTop,
+                          left: SearchTheme.filterPanel.overlayLeft,
+                          right: SearchTheme.filterPanel.overlayRight,
                           child: _buildFilterPanel(colors, onSurface),
                         ),
                     ],
@@ -417,10 +417,10 @@ class _SearchPageState extends State<SearchPage> {
     return Container(
       color: colors.common.surface,
       padding: const EdgeInsets.fromLTRB(
-        AppSearchTheme.barHorizontalPadding,
-        AppSearchTheme.barVerticalPadding,
-        AppSearchTheme.barTrailingPadding,
-        AppSearchTheme.barVerticalPadding,
+        SearchTheme.barHorizontalPadding,
+        SearchTheme.barVerticalPadding,
+        SearchTheme.barTrailingPadding,
+        SearchTheme.barVerticalPadding,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -429,7 +429,7 @@ class _SearchPageState extends State<SearchPage> {
             icon: Icon(
               Icons.chevron_left,
               color: onSurface,
-              size: AppSearchTheme.backIconSize,
+              size: SearchTheme.backIconSize,
             ),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
@@ -437,46 +437,46 @@ class _SearchPageState extends State<SearchPage> {
             child: GestureDetector(
               onTap: () => _focusNode.requestFocus(),
               child: Container(
-                height: AppSearchTheme.searchBarHeight,
+                height: SearchTheme.input.searchBarHeight,
                 decoration: BoxDecoration(
                   color: colors.common.surface,
                   borderRadius: BorderRadius.circular(
-                    AppSearchTheme.inputBorderRadius,
+                    SearchTheme.input.borderRadius,
                   ),
                   border: Border.all(
                     color: colors.common.divider,
-                    width: AppSearchTheme.inputBorderWidth,
+                    width: SearchTheme.input.borderWidth,
                   ),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    SizedBox(width: AppSearchTheme.searchIconLeftPadding),
+                    SizedBox(width: SearchTheme.input.searchIconLeftPadding),
                     Icon(
                       Icons.search,
                       color: colors.common.trailingIcon,
-                      size: AppSearchTheme.prefixIconSize,
+                      size: SearchTheme.input.prefixIconSize,
                     ),
-                    SizedBox(width: AppSearchTheme.searchIconToTextGap),
+                    SizedBox(width: SearchTheme.input.searchIconToTextGap),
                     Expanded(
                       child: TextField(
                         controller: _controller,
                         focusNode: _focusNode,
                         textInputAction: TextInputAction.search,
                         onSubmitted: (_) => _onSearch(),
-                        cursorColor: AppSearchTheme.searchAccent,
+                        cursorColor: SearchTheme.searchAccent,
                         textAlignVertical: TextAlignVertical.center,
                         style: TextStyle(
                           color: onSurface,
-                          fontSize: AppSearchTheme.inputTextFontSize,
+                          fontSize: SearchTheme.input.textFontSize,
                         ),
                         decoration: InputDecoration.collapsed(
                           hintText: _searchCommitted
                               ? null
-                              : AppSearchTheme.inputHint,
+                              : SearchTheme.input.hint,
                           hintStyle: TextStyle(
                             color: colors.common.trailingIcon,
-                            fontSize: AppSearchTheme.inputHintFontSize,
+                            fontSize: SearchTheme.input.hintFontSize,
                           ),
                         ),
                       ),
@@ -494,12 +494,12 @@ class _SearchPageState extends State<SearchPage> {
                         child: Padding(
                           padding: const EdgeInsets.only(
                             left: 8,
-                            right: AppSearchTheme.clearIconRightPadding,
+                            right: SearchTheme.clearIconRightPadding,
                           ),
                           child: Icon(
                             Icons.clear,
                             color: colors.common.trailingIcon,
-                            size: AppSearchTheme.clearIconSize,
+                            size: SearchTheme.input.clearIconSize,
                           ),
                         ),
                       ),
@@ -508,22 +508,22 @@ class _SearchPageState extends State<SearchPage> {
               ),
             ),
           ),
-          const SizedBox(width: AppSearchTheme.searchButtonLeftGap),
+          const SizedBox(width: SearchTheme.searchButtonLeftGap),
           TextButton(
             onPressed: _onSearch,
             style: TextButton.styleFrom(
               padding: EdgeInsets.zero,
-              foregroundColor: AppSearchTheme.searchButtonColor,
+              foregroundColor: SearchTheme.searchButtonColor,
               minimumSize: const Size(
-                AppSearchTheme.searchButtonMinWidth,
-                AppSearchTheme.searchButtonMinHeight,
+                SearchTheme.searchButtonMinWidth,
+                SearchTheme.searchButtonMinHeight,
               ),
             ),
             child: Text(
-              AppSearchTheme.searchButtonText,
+              SearchTheme.button.text,
               style: TextStyle(
-                fontSize: AppSearchTheme.searchButtonFontSize,
-                fontWeight: AppSearchTheme.searchButtonFontWeight,
+                fontSize: SearchTheme.button.fontSize,
+                fontWeight: SearchTheme.button.fontWeight,
               ),
             ),
           ),
@@ -539,7 +539,7 @@ class _SearchPageState extends State<SearchPage> {
 
     return Container(
       color: bg,
-      height: AppSquareTopBarTheme.height,
+      height: SquareTopBarTheme.tab.height,
       child: Row(
         children: [
           Expanded(
@@ -558,7 +558,7 @@ class _SearchPageState extends State<SearchPage> {
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: AppSquareTopBarTheme.itemHorizontalPadding,
+                        horizontal: SquareTopBarTheme.itemHorizontalPadding,
                       ),
                       alignment: Alignment.bottomCenter,
                       child: Column(
@@ -567,32 +567,32 @@ class _SearchPageState extends State<SearchPage> {
                           Text(
                             label,
                             style: TextStyle(
-                              fontSize: AppSquareTopBarTheme.fontSize,
+                              fontSize: SquareTopBarTheme.tab.fontSize,
                               fontWeight: selected
-                                  ? AppSquareTopBarTheme.selectedFontWeight
-                                  : AppSquareTopBarTheme.unselectedFontWeight,
+                                  ? SquareTopBarTheme.tab.selectedFontWeight
+                                  : SquareTopBarTheme.tab.unselectedFontWeight,
                               color: selected
                                   ? colors.common.green
                                   : onSurface.withValues(alpha: 0.7),
                             ),
                           ),
                           SizedBox(
-                            height: AppSquareTopBarTheme.indicatorTopSpacing,
+                            height: SquareTopBarTheme.indicator.topSpacing,
                           ),
                           Container(
-                            width: AppSquareTopBarTheme.indicatorWidth,
-                            height: AppSquareTopBarTheme.indicatorHeight,
+                            width: SquareTopBarTheme.indicator.width,
+                            height: SquareTopBarTheme.indicator.height,
                             decoration: BoxDecoration(
                               color: selected
                                   ? colors.common.green
                                   : Colors.transparent,
                               borderRadius: BorderRadius.circular(
-                                AppSquareTopBarTheme.indicatorBorderRadius,
+                                SquareTopBarTheme.indicator.borderRadius,
                               ),
                             ),
                           ),
                           SizedBox(
-                            height: AppSquareTopBarTheme.indicatorBottomSpacing,
+                            height: SquareTopBarTheme.indicator.bottomSpacing,
                           ),
                         ],
                       ),
@@ -608,14 +608,14 @@ class _SearchPageState extends State<SearchPage> {
             child: Container(
               color: bg,
               padding: const EdgeInsets.symmetric(
-                horizontal: AppSearchTheme.filterButtonHorizontalPadding,
+                horizontal: SearchTheme.filterButtonHorizontalPadding,
               ),
               alignment: Alignment.center,
               child: Icon(
                 Icons.filter_alt_outlined,
-                size: AppSearchTheme.filterButtonIconSize,
+                size: SearchTheme.filterButton.iconSize,
                 color: onSurface.withValues(
-                  alpha: AppSearchTheme.filterButtonIconAlpha,
+                  alpha: SearchTheme.filterButton.iconAlpha,
                 ),
               ),
             ),
@@ -633,13 +633,13 @@ class _SearchPageState extends State<SearchPage> {
     Widget sectionTitle(String title) {
       return Padding(
         padding: const EdgeInsets.only(
-          bottom: AppSearchTheme.filterPanelTitleBottomGap,
+          bottom: SearchTheme.filterPanelTitleBottomGap,
         ),
         child: Text(
           title,
           style: TextStyle(
-            fontSize: AppSearchTheme.filterPanelTitleFontSize,
-            fontWeight: AppSearchTheme.filterPanelTitleFontWeight,
+            fontSize: SearchTheme.filterPanel.titleFontSize,
+            fontWeight: SearchTheme.filterPanel.titleFontWeight,
             color: onSurface.withValues(alpha: 0.9),
           ),
         ),
@@ -657,7 +657,7 @@ class _SearchPageState extends State<SearchPage> {
         final label = options[i];
         final selected = i == selectedIndex;
         if (i > 0) {
-          children.add(SizedBox(width: AppSearchTheme.filterPanelChipSpacing));
+          children.add(SizedBox(width: SearchTheme.filterChip.spacing));
         }
         children.add(
           Expanded(
@@ -672,23 +672,23 @@ class _SearchPageState extends State<SearchPage> {
                 height: chipHeight,
                 alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: AppSearchTheme.filterPanelChipHorizontalPadding,
-                  vertical: AppSearchTheme.filterPanelChipVerticalPadding,
+                  horizontal: SearchTheme.filterPanelChipHorizontalPadding,
+                  vertical: SearchTheme.filterPanelChipVerticalPadding,
                 ),
                 decoration: BoxDecoration(
                   color: selected
-                      ? AppSearchTheme.searchAccent.withValues(alpha: 0.1)
+                      ? SearchTheme.searchAccent.withValues(alpha: 0.1)
                       : bg,
                   borderRadius: BorderRadius.circular(
-                    AppSearchTheme.filterPanelChipBorderRadius,
+                    SearchTheme.filterChip.borderRadius,
                   ),
                   border: Border.all(
                     color: selected
-                        ? AppSearchTheme.searchAccent
+                        ? SearchTheme.searchAccent
                         : colors.common.divider,
                     width: selected
-                        ? AppSearchTheme.filterPanelSelectedBorderWidth
-                        : AppSearchTheme.filterPanelUnselectedBorderWidth,
+                        ? SearchTheme.filterChip.filterPanelSelectedBorderWidth
+                        : SearchTheme.filterChip.filterPanelUnselectedBorderWidth,
                   ),
                 ),
                 child: Text(
@@ -697,9 +697,9 @@ class _SearchPageState extends State<SearchPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: AppSearchTheme.filterPanelChipFontSize,
+                    fontSize: SearchTheme.filterChip.fontSize,
                     color: selected
-                        ? AppSearchTheme.searchAccent
+                        ? SearchTheme.searchAccent
                         : onSurface.withValues(alpha: 0.75),
                     fontWeight: selected ? FontWeight.w500 : FontWeight.normal,
                   ),
@@ -716,25 +716,25 @@ class _SearchPageState extends State<SearchPage> {
       builder: (context, constraints) {
         final panelInnerWidth =
             constraints.maxWidth -
-            AppSearchTheme.filterPanelPadding.left -
-            AppSearchTheme.filterPanelPadding.right;
+            SearchTheme.filterPanel.padding.left -
+            SearchTheme.filterPanel.padding.right;
         final chipWidth =
             (panelInnerWidth -
-                (AppSearchTheme.filterPanelChipCrossAxisCount - 1) *
-                    AppSearchTheme.filterPanelChipSpacing) /
-            AppSearchTheme.filterPanelChipCrossAxisCount;
+                (SearchTheme.filterChip.crossAxisCount - 1) *
+                    SearchTheme.filterChip.spacing) /
+            SearchTheme.filterChip.crossAxisCount;
         final chipHeight =
-            chipWidth / AppSearchTheme.filterPanelChipChildAspectRatio;
+            chipWidth / SearchTheme.filterChip.childAspectRatio;
 
         return Container(
           width: double.infinity,
-          padding: AppSearchTheme.filterPanelPadding,
+          padding: SearchTheme.filterPanel.padding,
           decoration: BoxDecoration(
             color: bg,
             border: Border(
               bottom: BorderSide(
                 color: colors.common.divider,
-                width: AppSearchTheme.filterPanelBottomBorderWidth,
+                width: SearchTheme.filterPanel.bottomBorderWidth,
               ),
             ),
           ),
@@ -749,7 +749,7 @@ class _SearchPageState extends State<SearchPage> {
                 onSelected: (i) => _selectedSortIndex = i,
                 chipHeight: chipHeight,
               ),
-              SizedBox(height: AppSearchTheme.filterPanelSectionSpacing),
+              SizedBox(height: SearchTheme.filterPanel.sectionSpacing),
               sectionTitle('发布时间'),
               chipGrid(
                 options: _timeOptions,
@@ -761,7 +761,7 @@ class _SearchPageState extends State<SearchPage> {
                 },
                 chipHeight: chipHeight,
               ),
-              SizedBox(height: AppSearchTheme.filterPanelDateRangeTopGap),
+              SizedBox(height: SearchTheme.dateRange.topGap),
               _buildDateRangeRow(
                 colors: colors,
                 onSurface: onSurface,
@@ -794,22 +794,22 @@ class _SearchPageState extends State<SearchPage> {
             height: chipHeight,
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(
-              vertical: AppSearchTheme.filterPanelChipVerticalPadding,
+              vertical: SearchTheme.filterPanelChipVerticalPadding,
             ),
             decoration: BoxDecoration(
               color: selected
-                  ? AppSearchTheme.searchAccent.withValues(alpha: 0.1)
+                  ? SearchTheme.searchAccent.withValues(alpha: 0.1)
                   : bg,
               borderRadius: BorderRadius.circular(
-                AppSearchTheme.filterPanelChipBorderRadius,
+                SearchTheme.filterChip.borderRadius,
               ),
               border: Border.all(
                 color: selected
-                    ? AppSearchTheme.searchAccent
+                    ? SearchTheme.searchAccent
                     : colors.common.divider,
                 width: selected
-                    ? AppSearchTheme.filterPanelSelectedBorderWidth
-                    : AppSearchTheme.filterPanelUnselectedBorderWidth,
+                    ? SearchTheme.filterChip.filterPanelSelectedBorderWidth
+                    : SearchTheme.filterChip.filterPanelUnselectedBorderWidth,
               ),
             ),
             child: Text(
@@ -818,9 +818,9 @@ class _SearchPageState extends State<SearchPage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: AppSearchTheme.filterPanelChipFontSize,
+                fontSize: SearchTheme.filterChip.fontSize,
                 color: selected
-                    ? AppSearchTheme.searchAccent
+                    ? SearchTheme.searchAccent
                     : onSurface.withValues(alpha: 0.75),
                 fontWeight: selected ? FontWeight.w500 : FontWeight.normal,
               ),
@@ -839,12 +839,12 @@ class _SearchPageState extends State<SearchPage> {
         ),
         Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: AppSearchTheme.filterPanelDateRangeChipSpacing,
+            horizontal: SearchTheme.dateRange.chipSpacing,
           ),
           child: Text(
-            AppSearchTheme.filterPanelDateRangeMiddleText,
+            SearchTheme.dateRange.middleText,
             style: TextStyle(
-              fontSize: AppSearchTheme.filterPanelChipFontSize,
+              fontSize: SearchTheme.filterChip.fontSize,
               color: onSurface.withValues(alpha: 0.6),
             ),
           ),
@@ -862,16 +862,16 @@ class _SearchPageState extends State<SearchPage> {
     if (_query.isNotEmpty || _searchCommitted || _history.isEmpty) {
       return const SizedBox.shrink();
     }
-    final chipBg = AppSearchTheme.chipBg(context);
+    final chipBg = SearchTheme.chipBg(context);
 
     return Container(
       color: colors.common.surface,
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(
-        AppSearchTheme.historySectionHorizontalPadding,
-        AppSearchTheme.historySectionTopPadding,
-        AppSearchTheme.historySectionHorizontalPadding,
-        AppSearchTheme.historySectionBottomPadding,
+        SearchTheme.historySectionHorizontalPadding,
+        SearchTheme.historySectionTopPadding,
+        SearchTheme.historySectionHorizontalPadding,
+        SearchTheme.historySectionBottomPadding,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -880,10 +880,10 @@ class _SearchPageState extends State<SearchPage> {
           Row(
             children: [
               Text(
-                AppSearchTheme.historyTitle,
+                SearchTheme.history.title,
                 style: TextStyle(
-                  fontSize: AppSearchTheme.historyTitleFontSize,
-                  fontWeight: AppSearchTheme.historyTitleFontWeight,
+                  fontSize: SearchTheme.history.titleFontSize,
+                  fontWeight: SearchTheme.history.titleFontWeight,
                   color: onSurface,
                 ),
               ),
@@ -891,24 +891,24 @@ class _SearchPageState extends State<SearchPage> {
               IconButton(
                 icon: Icon(
                   Icons.delete_outline,
-                  size: AppSearchTheme.historyClearIconSize,
+                  size: SearchTheme.history.clearIconSize,
                   color: onSurface.withValues(
-                    alpha: AppSearchTheme.historyClearIconAlpha,
+                    alpha: SearchTheme.history.clearIconAlpha,
                   ),
                 ),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(
-                  minWidth: AppSearchTheme.historyIconButtonSize,
-                  minHeight: AppSearchTheme.historyIconButtonSize,
+                  minWidth: SearchTheme.historyIconButtonSize,
+                  minHeight: SearchTheme.historyIconButtonSize,
                 ),
                 onPressed: _showClearHistoryConfirm,
               ),
             ],
           ),
-          SizedBox(height: AppSearchTheme.historyTitleChipGap),
+          SizedBox(height: SearchTheme.history.titleChipGap),
           Wrap(
-            spacing: AppSearchTheme.historyWrapSpacing,
-            runSpacing: AppSearchTheme.historyWrapRunSpacing,
+            spacing: SearchTheme.history.wrapSpacing,
+            runSpacing: SearchTheme.history.wrapRunSpacing,
             children: _history.asMap().entries.map((entry) {
               final index = entry.key;
               final q = entry.value;
@@ -918,13 +918,13 @@ class _SearchPageState extends State<SearchPage> {
                 onLongPress: () => setState(() => _deletingIndex = index),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: AppSearchTheme.historyChipHorizontalPadding,
-                    vertical: AppSearchTheme.historyChipVerticalPadding,
+                    horizontal: SearchTheme.historyChipHorizontalPadding,
+                    vertical: SearchTheme.historyChipVerticalPadding,
                   ),
                   decoration: BoxDecoration(
                     color: chipBg,
                     borderRadius: BorderRadius.circular(
-                      AppSearchTheme.historyChipBorderRadius,
+                      SearchTheme.historyChip.borderRadius,
                     ),
                   ),
                   child: Row(
@@ -936,9 +936,9 @@ class _SearchPageState extends State<SearchPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: AppSearchTheme.historyChipFontSize,
+                          fontSize: SearchTheme.historyChip.fontSize,
                           color: onSurface.withValues(
-                            alpha: AppSearchTheme.historyChipTextAlpha,
+                            alpha: SearchTheme.historyChip.textAlpha,
                           ),
                         ),
                       ),
@@ -985,10 +985,10 @@ class _SearchPageState extends State<SearchPage> {
     return ListView.builder(
       controller: _scrollController,
       padding: EdgeInsets.fromLTRB(
-        AppDimens.listPaddingLeft,
-        AppDimens.listPaddingTop,
-        AppDimens.listPaddingRight,
-        AppDimens.listPaddingBottom,
+        LayoutTheme.list.paddingLeft,
+        LayoutTheme.list.paddingTop,
+        LayoutTheme.list.paddingRight,
+        LayoutTheme.list.paddingBottom,
       ),
       itemCount: posts.length,
       itemBuilder: (_, index) {

@@ -4,17 +4,18 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../services/api.dart';
-import '../../services/avatar_cropper.dart';
-import '../../services/account_display.dart';
-import '../../widgets/user_avatar.dart';
-import '../../services/binding_cache.dart';
-import '../../services/session_service.dart';
+import '../../api/user/profile_api.dart';
+import '../../api/core/api_exception.dart';
+import '../../services/account/avatar_cropper.dart';
+import '../../services/account/account_display.dart';
+import '../../widgets/account/user_avatar.dart';
+
+import '../../services/account/session_service.dart';
 import '../../services/storage.dart';
 import '../../services/timezone_service.dart';
-import '../../services/device_credential_store.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_dimens_accent.dart';
+import '../../models/api_results.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/account/account_theme.dart';
 import '../settings/settings_navigation.dart';
 import '../settings/settings_page.dart';
 import '../settings/version_page.dart';
@@ -36,9 +37,9 @@ class _UserPageState extends State<UserPage> {
   final _nameFocus = FocusNode();
   bool _editingName = false;
   bool _submittingName = false;
-  bool _resettingToken = false;
+
   String? _error;
-  String _externalToken = '';
+  DateTime? _nextRename;
   String? _avatarUrl;
   VoidCallback? _dismissAvatarProgress;
   bool _uploadingAvatar = false;
@@ -47,9 +48,6 @@ class _UserPageState extends State<UserPage> {
   int _avatarRevision = 0;
   DateTime? _displayIdChangedAt;
 
-  /// 用户页打开时预取绑定列表 + 切号锁；进切换页前等待完成以免闪烁
-  Future<void>? _prefetchFuture;
-
   @override
   void initState() {
     super.initState();
@@ -57,8 +55,7 @@ class _UserPageState extends State<UserPage> {
         PostStorage.getDisplayName() ?? PostStorage.getUserName();
     _nameFocus.addListener(_onNameFocusChange);
     _reloadAccountUi();
-    // 预取绑定列表与切号锁，进入子页时首帧即可正确展示
-    _prefetchFuture = BindingCache.prefetchAll();
+
     accountDisplayEpoch.addListener(_onAccountDisplayChanged);
   }
 
@@ -68,7 +65,6 @@ class _UserPageState extends State<UserPage> {
     // 请求完成后才从“未注册”切换到“已注册”。
     setState(() {});
     _reloadAccountUi();
-    _prefetchFuture = BindingCache.prefetchAll();
   }
 
   void _reloadAccountUi() {
@@ -79,7 +75,8 @@ class _UserPageState extends State<UserPage> {
     _uploadingAvatar = false;
     _nameController.text =
         PostStorage.getDisplayName() ?? PostStorage.getUserName();
-    _loadExternalToken();
+    _displayIdChangedAt = null;
+    _nextRename = null;
     _loadProfile();
   }
 
@@ -102,11 +99,7 @@ class _UserPageState extends State<UserPage> {
     );
   }
 
-  Future<String?> _uploadAvatarWithToast(
-    File file, {
-    required int sessionId,
-    required String sessionSecret,
-  }) async {
+  Future<String> _uploadAvatarWithToast(File file) async {
     final dismiss = showAppToast(
       context,
       message: '正在上传并审核…',
@@ -114,11 +107,7 @@ class _UserPageState extends State<UserPage> {
     );
     _dismissAvatarProgress = dismiss;
     try {
-      return await ApiService.uploadAvatar(
-        file,
-        sessionId: sessionId,
-        sessionSecret: sessionSecret,
-      );
+      return await ProfileApi.uploadAvatar(file);
     } finally {
       dismiss();
       if (_dismissAvatarProgress == dismiss) _dismissAvatarProgress = null;
@@ -131,7 +120,7 @@ class _UserPageState extends State<UserPage> {
     _choosingAvatar = true;
     File? preparedAvatar;
     try {
-      final session = await _readySession();
+      final session = SessionService.instance.current;
       if (!mounted || generation != _accountGeneration) return;
       if (session == null) {
         await _showAvatarMessage('请先登录后再上传头像');
@@ -151,17 +140,8 @@ class _UserPageState extends State<UserPage> {
         return;
       }
       setState(() => _uploadingAvatar = true);
-      final url = await _uploadAvatarWithToast(
-        preparedAvatar,
-        sessionId: session.id,
-        sessionSecret: session.secret,
-      );
-      final error = ApiService.lastError;
+      final url = await _uploadAvatarWithToast(preparedAvatar);
       if (!mounted || generation != _accountGeneration) return;
-      if (url == null) {
-        await _showAvatarMessage(error ?? '头像上传失败，请稍后重试');
-        return;
-      }
       setState(() {
         _avatarRevision++;
         _avatarUrl = url;
@@ -169,7 +149,9 @@ class _UserPageState extends State<UserPage> {
       await _showAvatarMessage('头像已通过审核并更新');
     } catch (error) {
       if (mounted && generation == _accountGeneration) {
-        await _showAvatarMessage('头像上传失败，请稍后重试');
+        await _showAvatarMessage(
+          error is ApiException ? error.message : '头像上传失败，请稍后重试',
+        );
       }
     } finally {
       _choosingAvatar = false;
@@ -182,34 +164,22 @@ class _UserPageState extends State<UserPage> {
     }
   }
 
-  Future<void> _loadExternalToken() async {
-    final token = await DeviceCredentialStore.getUserExternalToken();
-    if (mounted) setState(() => _externalToken = token ?? '');
-  }
-
-  Future<({int id, String secret})?> _readySession() async {
-    final ok = await SessionService.instance.ensureSession();
-    if (!ok) return null;
-    final id = await DeviceCredentialStore.getSessionId();
-    final secret = await DeviceCredentialStore.getSessionSecret();
-    if (id == null || secret == null) return null;
-    return (id: id, secret: secret);
-  }
-
   Future<void> _loadProfile() async {
     final generation = _accountGeneration;
     final avatarRevision = _avatarRevision;
-    final session = await _readySession();
+    final session = SessionService.instance.current;
     if (!mounted || generation != _accountGeneration) return;
     if (session == null) {
       debugPrint('[UserPage] profile: session 未就绪');
       return;
     }
-    final profile = await ApiService.getUserProfile(
-      sessionId: session.id,
-      sessionSecret: session.secret,
-    );
-    if (!mounted || profile == null || generation != _accountGeneration) return;
+    late final UserProfileResult profile;
+    try {
+      profile = await ProfileApi.show();
+    } catch (_) {
+      return;
+    }
+    if (!mounted || generation != _accountGeneration) return;
     setState(() {
       if (profile.userDisplayId.isNotEmpty) {
         _nameController.text = profile.userDisplayId;
@@ -238,9 +208,9 @@ class _UserPageState extends State<UserPage> {
 
   /// 冷却结束日：优先用错误体 next_rename_at，否则上次改名 + 14 天
   DateTime? _nextRenameAt() {
-    final fromApi = ApiService.lastNextRenameAt;
+    final fromApi = _nextRename;
     if (fromApi != null) return fromApi;
-    final last = ApiService.lastDisplayIdChangedAt ?? _displayIdChangedAt;
+    final last = _displayIdChangedAt;
     if (last == null) return null;
     return last.add(const Duration(days: 14));
   }
@@ -291,23 +261,24 @@ class _UserPageState extends State<UserPage> {
       _error = null;
     });
     try {
-      final session = await _readySession();
+      final session = SessionService.instance.current;
       if (session == null) {
         if (mounted) _exitNameEditing(error: '会话验证失败，请稍后重试');
         return;
       }
-      final result = await ApiService.rename(
-        sessionId: session.id,
-        sessionSecret: session.secret,
-        newName: name,
-      );
-      if (!mounted) return;
-      if (result == null) {
-        final changedAt = ApiService.lastDisplayIdChangedAt;
-        if (changedAt != null) _displayIdChangedAt = changedAt;
-        _exitNameEditing(error: _mapRenameError(ApiService.lastError));
+      late final RenameResult result;
+      try {
+        result = await ProfileApi.rename(name);
+      } on ApiException catch (e) {
+        if (!mounted || session.id != SessionService.instance.current?.id) {
+          return;
+        }
+        _nextRename = e.nextRenameAt;
+        _exitNameEditing(error: _mapRenameError(e.message));
         return;
       }
+      if (!mounted || session.id != SessionService.instance.current?.id) return;
+      _nextRename = null;
       await PostStorage.saveDisplayName(result.userDisplayId);
       _nameController.text = result.userDisplayId;
       setState(() {
@@ -332,162 +303,11 @@ class _UserPageState extends State<UserPage> {
     });
   }
 
-  void _copyToken() {
-    if (_externalToken.isEmpty) return;
-    Clipboard.setData(ClipboardData(text: _externalToken));
-    showAppToast(
-      context,
-      message: '已复制用户令牌',
-      duration: const Duration(seconds: 1),
+  Future<void> _changePhone() async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const RegisterPage(changePhone: true)),
     );
-  }
-
-  Future<void> _confirmChangeToken() async {
-    if (_resettingToken) return;
-    final colors = Theme.of(context).extension<AppColors>()!;
-    final onSurface = Theme.of(context).colorScheme.onSurface;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: colors.common.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AccentDimens.dialogRadius),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(AccentDimens.dialogPadding),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '是否确认更改用户令牌？更改之后原令牌作废，如需登录，需使用新签发令牌',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: AccentDimens.dialogMessageFontSize,
-                  height: AccentDimens.dialogMessageLineHeight,
-                  color: onSurface,
-                ),
-              ),
-              const SizedBox(height: AccentDimens.dialogActionsTopGap),
-              Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: AccentDimens.dialogActionHeight,
-                      child: TextButton(
-                        onPressed: () => Navigator.of(ctx).pop(false),
-                        style: TextButton.styleFrom(
-                          foregroundColor: onSurface.withValues(
-                            alpha: AccentDimens.dialogCancelTextAlpha,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AccentDimens.dialogActionHPadding,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              AccentDimens.dialogActionRadius,
-                            ),
-                          ),
-                          textStyle: const TextStyle(
-                            fontSize: AccentDimens.dialogActionFontSize,
-                          ),
-                        ),
-                        child: const Text('取消'),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AccentDimens.dialogActionGap),
-                  Expanded(
-                    child: SizedBox(
-                      height: AccentDimens.dialogActionHeight,
-                      child: ElevatedButton(
-                        onPressed: () => Navigator.of(ctx).pop(true),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: colors.postCreate.submitBg,
-                          foregroundColor: colors.postCreate.submitText,
-                          elevation: 0,
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AccentDimens.dialogActionHPadding,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              AccentDimens.dialogActionRadius,
-                            ),
-                          ),
-                          textStyle: const TextStyle(
-                            fontSize: AccentDimens.dialogActionFontSize,
-                          ),
-                        ),
-                        child: const Text('确认'),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (confirmed == true && mounted) await _onChangeToken();
-  }
-
-  Future<void> _onChangeToken() async {
-    if (_resettingToken) return;
-    setState(() => _resettingToken = true);
-    try {
-      final session = await _readySession();
-      if (session == null) {
-        if (mounted) {
-          showAppToast(
-            context,
-            message: '会话验证失败，请稍后重试',
-            duration: const Duration(seconds: 2),
-          );
-        }
-        return;
-      }
-      final result = await ApiService.resetUserToken(
-        sessionId: session.id,
-        sessionSecret: session.secret,
-      );
-      if (!mounted) return;
-      if (result == null) {
-        showAppToast(
-          context,
-          message: ApiService.lastError ?? '令牌重置失败',
-          duration: const Duration(seconds: 2),
-        );
-        return;
-      }
-      final oldToken = await DeviceCredentialStore.getUserExternalToken();
-      if (oldToken != null) {
-        await DeviceCredentialStore.removeKnownUserToken(oldToken);
-      }
-      await DeviceCredentialStore.saveUserExternalToken(result.userToken);
-      await DeviceCredentialStore.mergeKnownUserTokens([result.userToken]);
-      notifyAccountDisplayChanged();
-      setState(() => _externalToken = result.userToken);
-      if (!mounted) return;
-      showAppToast(
-        context,
-        message: '用户令牌已重置',
-        duration: const Duration(seconds: 2),
-      );
-    } catch (e) {
-      if (mounted) {
-        showAppToast(
-          context,
-          message: '网络异常：$e',
-          duration: const Duration(seconds: 2),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _resettingToken = false);
-    }
+    if (mounted && changed == true) await _openRegister();
   }
 
   Future<void> _openDeviceBinding() async {
@@ -497,7 +317,7 @@ class _UserPageState extends State<UserPage> {
       await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
       if (!mounted) return;
       _reloadAccountUi();
-      _prefetchFuture = BindingCache.prefetchAll();
+
       return;
     }
     Navigator.of(context).push(topDownRoute(const DeviceBindingPage()));
@@ -520,21 +340,13 @@ class _UserPageState extends State<UserPage> {
       await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
       if (!mounted) return;
       _reloadAccountUi();
-      _prefetchFuture = BindingCache.prefetchAll();
+
       return;
     }
-    final pending = _prefetchFuture;
-    if (pending != null) {
-      try {
-        await pending.timeout(const Duration(seconds: 3));
-      } catch (_) {}
-    }
-    if (!mounted) return;
     await Navigator.of(context).push(topDownRoute(const SwitchAccountPage()));
     if (!mounted) return;
-    // 切号后立刻用本地已写入的昵称刷新，再拉 profile/令牌/头像
+    // 切号后立刻用本地已写入的昵称刷新，再拉 profile/头像
     _reloadAccountUi();
-    _prefetchFuture = BindingCache.prefetchAll();
   }
 
   /// 退出登录：确认后注销服务端 session 并清空本机登录态，跳转注册/登录页
@@ -544,16 +356,16 @@ class _UserPageState extends State<UserPage> {
     final onSurface = Theme.of(context).colorScheme.onSurface;
     const message =
         '退出后本机将清除该账户的登录凭证\n'
-        '再次使用需重新注册或短信验证码登录\n是否退出登录？';
+        '再次使用需短信验证码登录\n是否退出登录？';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => Dialog(
         backgroundColor: colors.common.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AccentDimens.dialogRadius),
+          borderRadius: BorderRadius.circular(AccountTheme.dialog.radius),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(AccentDimens.dialogPadding),
+          padding: const EdgeInsets.all(AccountTheme.dialogPadding),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -561,45 +373,45 @@ class _UserPageState extends State<UserPage> {
                 message,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: AccentDimens.dialogMessageFontSize,
-                  height: AccentDimens.dialogMessageLineHeight,
+                  fontSize: AccountTheme.dialog.messageFontSize,
+                  height: AccountTheme.dialog.messageLineHeight,
                   color: onSurface,
                 ),
               ),
-              const SizedBox(height: AccentDimens.dialogActionsTopGap),
+              const SizedBox(height: AccountTheme.dialogActionsTopGap),
               Row(
                 children: [
                   Expanded(
                     child: SizedBox(
-                      height: AccentDimens.dialogActionHeight,
+                      height: AccountTheme.dialog.actionHeight,
                       child: TextButton(
                         onPressed: () => Navigator.of(ctx).pop(false),
                         style: TextButton.styleFrom(
                           foregroundColor: onSurface.withValues(
-                            alpha: AccentDimens.dialogCancelTextAlpha,
+                            alpha: AccountTheme.dialog.cancelTextAlpha,
                           ),
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: AccentDimens.dialogActionHPadding,
+                            horizontal: AccountTheme.dialogActionHPadding,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(
-                              AccentDimens.dialogActionRadius,
+                              AccountTheme.dialog.actionRadius,
                             ),
                           ),
                           textStyle: const TextStyle(
-                            fontSize: AccentDimens.dialogActionFontSize,
+                            fontSize: AccountTheme.dialogActionFontSize,
                           ),
                         ),
                         child: const Text('取消'),
                       ),
                     ),
                   ),
-                  const SizedBox(width: AccentDimens.dialogActionGap),
+                  const SizedBox(width: AccountTheme.dialogActionGap),
                   Expanded(
                     child: SizedBox(
-                      height: AccentDimens.dialogActionHeight,
+                      height: AccountTheme.dialog.actionHeight,
                       child: ElevatedButton(
                         onPressed: () => Navigator.of(ctx).pop(true),
                         style: ElevatedButton.styleFrom(
@@ -609,15 +421,15 @@ class _UserPageState extends State<UserPage> {
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: AccentDimens.dialogActionHPadding,
+                            horizontal: AccountTheme.dialogActionHPadding,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(
-                              AccentDimens.dialogActionRadius,
+                              AccountTheme.dialog.actionRadius,
                             ),
                           ),
                           textStyle: const TextStyle(
-                            fontSize: AccentDimens.dialogActionFontSize,
+                            fontSize: AccountTheme.dialogActionFontSize,
                           ),
                         ),
                         child: const Text('退出'),
@@ -636,7 +448,7 @@ class _UserPageState extends State<UserPage> {
     await SessionService.instance.logout();
     if (!mounted) return;
     _reloadAccountUi();
-    _prefetchFuture = BindingCache.prefetchAll();
+
     await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
   }
 
@@ -696,9 +508,13 @@ class _UserPageState extends State<UserPage> {
                           if (isRegistered) ...[
                             _sectionTitle('账户安全', onSurface),
                             _sectionCard(colors, [
-                              _tokenTile(colors, onSurface),
-                              _navDivider(colors),
-                              _resetTokenTile(colors, onSurface),
+                              _navTile(
+                                colors,
+                                onSurface,
+                                '更换手机号',
+                                Icons.phone_android,
+                                _changePhone,
+                              ),
                             ]),
                             const SizedBox(height: 20),
                           ],
@@ -773,7 +589,7 @@ class _UserPageState extends State<UserPage> {
         UserProfilePage(
           avatarUrl: _avatarUrl,
           name: _nameController.text,
-          token: _externalToken,
+          userId: SessionService.instance.current?.userId.toString() ?? '',
         ),
       ),
     );
@@ -784,7 +600,6 @@ class _UserPageState extends State<UserPage> {
     await Navigator.of(context).push(bottomUpRoute(const RegisterPage()));
     if (!mounted) return;
     _reloadAccountUi();
-    _prefetchFuture = BindingCache.prefetchAll();
   }
 
   Widget _profileCard(AppColors colors, Color onSurface) {
@@ -825,7 +640,7 @@ class _UserPageState extends State<UserPage> {
                               ? TextField(
                                   controller: _nameController,
                                   focusNode: _nameFocus,
-                                  maxLength: AccentDimens.nameMaxLength,
+                                  maxLength: AccountTheme.nameMaxLength,
                                   style: TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.w600,
@@ -886,7 +701,7 @@ class _UserPageState extends State<UserPage> {
                             ),
                         ] else ...[
                           Text(
-                            '注册用户',
+                            '登录 / 注册',
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w600,
@@ -896,7 +711,7 @@ class _UserPageState extends State<UserPage> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            '点击前往注册',
+                            '使用手机号验证',
                             style: TextStyle(
                               fontSize: 13,
                               color: onSurface.withValues(alpha: 0.5),
@@ -956,57 +771,6 @@ class _UserPageState extends State<UserPage> {
   );
 
   // ---- 列表行 ----
-
-  Widget _tokenTile(AppColors colors, Color onSurface) {
-    const head = AccentDimens.tokenHeadChars;
-    const tail = AccentDimens.tokenTailChars;
-    final display = _externalToken.isEmpty
-        ? '—'
-        : (_externalToken.length > head + tail
-              ? '${_externalToken.substring(0, head)}...'
-                    '${_externalToken.substring(_externalToken.length - tail)}'
-              : _externalToken);
-
-    return _listTile(
-      colors,
-      onSurface,
-      icon: Icons.key_outlined,
-      title: '用户令牌',
-      onTap: _copyToken,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            display,
-            style: TextStyle(
-              fontSize: 14,
-              color: onSurface.withValues(alpha: 0.6),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Icon(Icons.copy_outlined, size: 16, color: colors.common.green),
-        ],
-      ),
-    );
-  }
-
-  Widget _resetTokenTile(AppColors colors, Color onSurface) => _listTile(
-    colors,
-    onSurface,
-    icon: Icons.refresh,
-    title: '令牌重置',
-    onTap: _resettingToken ? null : _confirmChangeToken,
-    trailing: _resettingToken
-        ? SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: colors.common.green,
-            ),
-          )
-        : null,
-  );
 
   Widget _navTile(
     AppColors colors,

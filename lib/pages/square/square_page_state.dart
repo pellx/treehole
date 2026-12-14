@@ -31,7 +31,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
   }
 
   double get _leftPullProgress =>
-      (_leftPullDistance / AppSquareRefreshTheme.pullThreshold).clamp(0.0, 1.0);
+      (_leftPullDistance / SquareRefreshTheme.ball.pullThreshold).clamp(0.0, 1.0);
 
   final _categories = ['默认', '问答', '资料', '兴趣', '梗图'];
 
@@ -92,7 +92,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
   Future<void> _triggerLeftRefresh() async {
     setState(() {
       _leftRefreshing = true;
-      _leftPullDistance = AppSquareRefreshTheme.pullThreshold;
+      _leftPullDistance = SquareRefreshTheme.ball.pullThreshold;
       _leftPullHapticTriggered = false;
     });
     await _refresh();
@@ -175,7 +175,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
     try {
       final preloaded = category == null ? StartupPosts.takeList() : null;
       final res =
-          await (preloaded ?? ApiService.getIdListV2(category: category));
+          await (preloaded ?? PostService.getIdListV2(category: category));
       if (!mounted || generation != _loadGeneration) return;
       if (res == null) throw StateError('启动帖子列表获取失败');
       _allIds = [for (final m in res.items) m.id];
@@ -265,7 +265,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
       if (cached != null && _isCacheFresh(cached)) {
         return (post: cached, fresh: false, upToDate: true);
       }
-      final post = await (preloaded ?? ApiService.getPostV2(id));
+      final post = await (preloaded ?? PostService.getPostV2(id));
       if (post != null) {
         if (preloaded == null) await PostStorage.savePost(post);
         return (post: post, fresh: true, upToDate: false);
@@ -302,7 +302,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
       if (!batch.contains(post.id)) continue;
       for (final img in post.images) {
         if (PostStorage.getThumbnail(img.fileName) == null) {
-          ApiService.downloadThumbnail(img.fileName).then((data) {
+          FileApi.downloadThumbnail(img.fileName).then((data) {
             if (data != null) PostStorage.saveThumbnail(img.fileName, data);
           });
         }
@@ -340,7 +340,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
   Future<List<PostMeta>> _fetchIdListMeta() async {
     final category = _currentCategory;
     try {
-      final res = await ApiService.getIdListV2(category: category);
+      final res = await PostService.getIdListV2(category: category);
       if (category == null) {
         await PostStorage.saveIdList([for (final m in res.items) m.id]);
       }
@@ -382,7 +382,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
     final results = await Future.wait(
       stale.map((p) async {
         try {
-          return await ApiService.getPostV2(p.id);
+          return await PostService.getPostV2(p.id);
         } catch (_) {
           return null;
         }
@@ -409,7 +409,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
       addedIds.map((id) async {
         final cached = PostStorage.getPost(id);
         if (cached != null) return (post: cached, fresh: false);
-        final post = await ApiService.getPostV2(id);
+        final post = await PostService.getPostV2(id);
         if (post != null) await PostStorage.savePost(post);
         return (post: post, fresh: true);
       }),
@@ -504,7 +504,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
       merged = PostStorage.getComments(newIds);
     } else {
       final futures = missingIds.map((id) async {
-        final cmt = await ApiService.getComment(id);
+        final cmt = await PostService.getComment(id);
         if (cmt != null) await PostStorage.saveComment(cmt);
         return cmt;
       });
@@ -582,7 +582,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
     List<int> newIds;
     if (fetchLatest) {
       try {
-        final fresh = await ApiService.getPostV2(post.id);
+        final fresh = await PostService.getPostV2(post.id);
         if (fresh != null) {
           await PostStorage.savePost(fresh);
           _replaceLoadedPost(fresh);
@@ -612,7 +612,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
     }
 
     final futures = missingIds.map((id) async {
-      final cmt = await ApiService.getComment(id);
+      final cmt = await PostService.getComment(id);
       if (cmt != null) await PostStorage.saveComment(cmt);
       return cmt;
     });
@@ -662,7 +662,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
   Future<void> _refreshSinglePost(Post post) async {
     Post? fresh;
     try {
-      fresh = await ApiService.getPostV2(post.id);
+      fresh = await PostService.getPostV2(post.id);
     } catch (_) {
       fresh = null;
     }

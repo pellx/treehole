@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app.dart';
-import '../../theme/app_colors.dart';
-import '../../theme/app_dimens.dart';
+import '../../theme/common/app_colors.dart';
+import '../../theme/settings/settings_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_bottom_sheet.dart';
 
@@ -63,7 +63,7 @@ class _ColorModePageState extends State<ColorModePage> {
             behavior: HitTestBehavior.opaque,
             onTap: enabled ? _showModeSelector : null,
             child: SizedBox(
-              height: AppDimens.settingsItemHeight,
+              height: SettingsTheme.settings.itemHeight,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
@@ -71,7 +71,7 @@ class _ColorModePageState extends State<ColorModePage> {
                     Text(
                       '颜色模式',
                       style: TextStyle(
-                        fontSize: AppDimens.settingsItemFontSize,
+                        fontSize: SettingsTheme.settings.itemFontSize,
                         color: textColor,
                       ),
                     ),
@@ -79,18 +79,18 @@ class _ColorModePageState extends State<ColorModePage> {
                     Text(
                       _modeLabel(_selectedMode),
                       style: TextStyle(
-                        fontSize: AppDimens.settingsItemFontSize,
+                        fontSize: SettingsTheme.settings.itemFontSize,
                         color: textColor,
                       ),
                     ),
                     const SizedBox(width: 4),
                     Padding(
                       padding: const EdgeInsets.only(
-                        right: AppDimens.settingsArrowRightMargin,
+                        right: SettingsTheme.settingsArrowRightMargin,
                       ),
                       child: Icon(
                         Icons.chevron_right,
-                        size: AppDimens.settingsArrowSize,
+                        size: SettingsTheme.settings.arrowSize,
                         color: enabled
                             ? colors.common.arrowIcon
                             : colors.common.arrowIcon.withValues(alpha: 0.3),
@@ -116,7 +116,7 @@ class _ColorModePageState extends State<ColorModePage> {
               }
             },
             child: SizedBox(
-              height: AppDimens.settingsItemHeight,
+              height: SettingsTheme.settings.itemHeight,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
@@ -124,7 +124,7 @@ class _ColorModePageState extends State<ColorModePage> {
                     Text(
                       '跟随系统',
                       style: TextStyle(
-                        fontSize: AppDimens.settingsItemFontSize,
+                        fontSize: SettingsTheme.settings.itemFontSize,
                         color: onSurface,
                       ),
                     ),

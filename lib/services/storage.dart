@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/post.dart';
 import '../models/comment.dart';
 import '../models/version_info.dart';
-import '../services/api.dart';
+import '../api/files/file_api.dart' show ThumbnailData;
 
 class PostStorage {
   static const _idListKey = 'id_list';
@@ -143,36 +143,6 @@ class PostStorage {
 
   static Future<void> setRegistered(bool value) async {
     await _accountBox.put('registered', value);
-  }
-
-  /// 注册激活未完成标记：registerV2 已成功（用户已创建、凭证已落盘），
-  /// 但 binding/create → session/create 尚未完成。置位期间应用重启或
-  /// 重进注册页应自动恢复激活流程，而不是重新注册。
-  static bool isActivationPending() {
-    return _accountBox.get('activation_pending', defaultValue: false) as bool;
-  }
-
-  static Future<void> setActivationPending(bool value) async {
-    // 待激活账号尚未具备可用 session，不能继续沿用旧账户的“已注册”
-    // 展示状态。特别是已注册设备通过短信创建新账号时，registered 原本
-    // 可能为 true；在这里统一维护不变量，避免调用方遗漏清理。
-    if (value) {
-      await _accountBox.put('registered', false);
-    }
-    await _accountBox.put('activation_pending', value);
-  }
-
-  /// 当前注册尝试的幂等 ID：registerV2 响应丢失时凭此向服务端查询结果
-  static String? getRegistrationRequestId() {
-    return _accountBox.get('registration_request_id') as String?;
-  }
-
-  static Future<void> saveRegistrationRequestId(String id) async {
-    await _accountBox.put('registration_request_id', id);
-  }
-
-  static Future<void> clearRegistrationRequestId() async {
-    await _accountBox.delete('registration_request_id');
   }
 
   static Future<void> clearAccount() async {

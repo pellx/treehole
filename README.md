@@ -1,6 +1,6 @@
 # treehole_flutter
 
-树洞（匿名论坛）Flutter 客户端。后端为 NestJS，API 文档见 `API.md`。
+树洞（匿名论坛）Flutter 客户端。后端为 NestJS，旧版客户端接口见 [API.md](docs/API.md)。新版用户接口以 NestJS 后端的 `src/user` 为准。
 
 ## 技术栈
 
@@ -10,12 +10,17 @@
 | 状态管理 | 无第三方库 | `StatefulWidget` + `setState` 为主；跨组件通信用 `ValueNotifier` |
 | 本地存储 | Hive | 键值数据库，多 Box 分域 |
 | 安全存储 | FlutterSecureStorage | Android Keystore / iOS Keychain |
-| HTTP | `package:http` | 共享 `http.Client` 实例做连接复用 |
+| HTTP | Dio | 由 `ApiClient` 统一处理请求、鉴权、错误和超时 |
 | 实时通信 | Socket.IO (`socket_io_client`) | 接收服务端推送事件 |
 | 验证码 | 阿里云无痕验证 2.0 | WebView 嵌入 JS SDK |
-| 防刷 | SHA-256 PoW | 客户端算力证明 |
+| 登录 | 手机号短信验证 | 验证后登录或设置昵称注册 |
 
 ## 目录结构
+
+- 客户端仅支持 Android 和 iOS，原生工程分别位于 `android/` 和 `ios/`。
+- `docs/` 收录接口文档、注册测试清单、发布记录和调试日志。
+- `.github/check_ios_release.py` 用于检查 iOS 发布配置、签名和安装包。
+- `test/` 按 `account`、`messages`、`post`、`widgets` 分类。可用 `flutter test test/account` 单独运行账号测试。
 
 ```
 lib/
@@ -27,8 +32,18 @@ lib/
 │   ├── local.dart         #   密钥 / SDK 配置（gitignore，不入仓库）
 │   └── post_limits.dart   #   发帖限制（图片数、附件大小等）
 │
+├── api/                   # 后端接口
+│   ├── core/              # 配置、Dio、异常和鉴权
+│   ├── user/              # auth、phone、session、profile、device
+│   ├── posts/             # 帖子、回复、举报与可见性
+│   ├── messages/          # 私信和系统消息
+│   ├── files/             # 文件上传和图片读取
+│   └── versions/          # 版本列表和下载
 ├── models/                # 数据模型（纯数据 + JSON 序列化）
 ├── services/              # 业务服务（网络、存储、安全、实时通信）
+│   ├── account/           # 会话、凭证、指纹、验证与头像
+│   ├── messages/          # 私信接口、收件箱、缓存、同步与通知
+│   └── *.dart             # 跨模块服务，包括帖子缓存、存储与实时连接
 ├── pages/                 # 页面，按功能模块划分子目录
 │   ├── main_shell.dart    #   底部导航壳（IndexedStack 保活 4 个 tab）
 │   ├── account/           #   注册、登录、验证码、设备绑定、用户资料
@@ -39,23 +54,22 @@ lib/
 │   ├── favorites/         #   收藏
 │   └── settings/          #   设置（主题、隐私、版本等）
 ├── theme/                 # 主题与样式常量
-└── widgets/               # 全局可复用组件
+└── widgets/               # 通用组件放在本层
+    ├── account/           # 账户卡片、设备卡片、头像
+    ├── messages/          # 会话行、收件箱入口
+    └── post/              # 帖子卡片与图片预览
 ```
 
 ## 分层规则
 
 ```
-pages/ → services/ → models/
-  ↓          ↓
-widgets/   config/
-  ↓
-theme/
+pages/ → services/ → api/ → api/core/
+                ↘ models/ ↗
 ```
 
-- **models/** 只定义数据结构和 `fromJson` / `toJson`，不含业务逻辑。可 import `services/timezone_service.dart`（纯工具类，用于日期解析）。
-- **services/** 负责网络请求、本地存储、安全凭证。全部使用静态方法或单例（`ServiceClass.instance`），无依赖注入。
-- **pages/** 通过 `setState` 管理本地 UI 状态，调用 services 获取数据。
-- **widgets/** 只通过构造函数接收数据，不直接调用 services。
+- 页面通过业务方法处理交互，简单查询可直接调用领域 API。接口路径、请求字段和鉴权由 API 层维护。
+- `services/` 处理多步骤流程、会话生命周期、缓存和实时通知。
+- `models/` 定义传输与展示用的数据结构。
 - **theme/** 提供颜色和尺寸常量，被 pages 和 widgets 消费。
 
 ## 命名规范
@@ -67,9 +81,9 @@ theme/
 | 通用组件 | `app_<name>.dart` | `app_app_bar.dart`、`app_toast.dart` |
 | 领域组件 | `<domain>.dart` | `post_card.dart`、`device_card.dart` |
 | 页面 | `<feature>_page.dart` | `square_page.dart`、`user_page.dart` |
-| 模型 | `<entity>.dart` | `post.dart`、`bound_device.dart` |
-| 服务 | `<name>_service.dart` 或 `<name>.dart` | `session_service.dart`、`api.dart` |
-| 主题 | `app_<feature>_theme.dart` 或 `app_dimens*.dart` | `app_bottom_nav_theme.dart` |
+| 模型 | `<entity>.dart` | `post.dart`、`session.dart` |
+| 服务 | `<name>_service.dart` 或 `<name>.dart` | `session_service.dart`、`phone_flow.dart` |
+| 主题 | `<feature>_theme.dart` | `post_card_theme.dart` |
 
 ### 类与变量
 
@@ -77,7 +91,7 @@ theme/
 - 变量 `camelCase`，私有加 `_` 前缀：`_editing`、`_nameController`
 - 常量类用私有构造：`class PostLimits { const PostLimits._(); }` + `static const` 字段
 - JSON key 保持后端 `snake_case`，Dart 字段用 `camelCase`，在 `fromJson` 中转换
-- API 结果类统一后缀 `Result`：`RegisterResult`、`LoginResult`、`BoundDevicesResult`
+- API 结果优先使用模型或命名记录，例如 `Session`、`SmsSendResult`。
 - Widget 数据类后缀 `Data`：`AccountCardData`、`DeviceCardData`
 
 ## 弹窗、提示与加载状态规范
@@ -169,7 +183,7 @@ void dispose() {
 
 Toast 不阻止重复操作，业务层仍需使用忙碌标记避免重复提交。切换账号时也应关闭旧进度提示，并防止旧请求结果覆盖新账号。实际头像流程见 `lib/pages/account/user_page.dart`。
 
-修改小提示行为后，可运行 `flutter test test/app_toast_test.dart`，验证下半部位置、页面布局不变、提示替换和关闭行为。
+修改小提示行为后，可运行 `flutter test test/widgets/app_toast_test.dart`，验证下半部位置、页面布局不变、提示替换和关闭行为。
 ## 核心模式
 
 ### 模型类（Model）
@@ -195,66 +209,24 @@ class SomeResult {
 - 日期字段统一用 `TimezoneService.parseServerDateTime()` 解析（**不要用** `DateTime.tryParse`）
 - `fromJson` 是 `factory`，不是普通构造
 
-### 服务类（Service）
+### 接口调用
+
+可以通过 `package:treehole/api/endpoints.dart` 一次导入所有领域接口，也可以单独导入 `api/user/phone_api.dart` 等文件。页面无需导入 Dio。
 
 ```dart
-class SomeService {
-  const SomeService._();  // 私有构造，禁止实例化
-
-  static Future<SomeResult?> doSomething() async {
-    // ...HTTP 请求...
-    if (!_isHttpSuccess(res.statusCode)) {
-      ApiService.lastError = '错误描述';
-      return null;
-    }
-    return SomeResult.fromJson(jsonDecode(res.body));
-  }
-}
+final result = await PhoneApi.sendSms(flowId: flowId, phone: phone);
+if (result.sent) startCountdown(result.cooldownSeconds);
 ```
 
-- 全部静态方法或单例 `.instance`
-- 错误处理：返回 `null`，错误信息写入 `ApiService.lastError`
-- 中文错误消息直接在 service 层设置
+新增接口时，在对应领域文件里定义 Dart 方法。GET 使用 `ApiClient.get`，POST 使用 `ApiClient.post`。需要会话时传 `signed: true`，审核发布请求传 `publish: true`。从 `ApiException` 读取当前请求的错误，不共享全局错误字符串。可在 `test/support/api_mock.dart` 替换传输层测试请求与响应。
 
-### 页面（Page）
+### 主题目录与命名
 
-```dart
-class SomePage extends StatefulWidget { ... }
+`lib/theme/` 下的目录和 `lib/pages/` 的业务名称保持一致。跨页面共用的布局、配色与底部导航放在 `common/`。
 
-class _SomePageState extends State<SomePage> {
-  bool _loading = true;
-  String? _error;
-  List<Item> _items = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() { _loading = true; _error = null; });
-    final data = await SomeService.fetch();
-    if (data == null) {
-      setState(() { _loading = false; _error = ApiService.lastError; });
-    } else {
-      setState(() { _loading = false; _items = data; });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // loading → AppLoadingCenter
-    // error   → AppErrorState(onRetry: _load)
-    // empty   → AppEmptyState
-    // data    → 正常内容
-  }
-}
-```
-
-- 页面状态四态：loading / error / empty / data
-- `initState` 触发首次加载
-- 错误/重试通过回调闭环
+- 主题文件使用小写下划线，类名使用同名的大驼峰写法，如 `post/post_card_theme.dart` 对应 `PostCardTheme`。
+- 组件参数使用具名 Record，按 `主题类.组件.属性` 取值。单个常量或编译期需要的值可直接放在主题类上。
+- 全局颜色入口保留为 `common/app_colors.dart` 中的 `AppColors`。审核反馈文案维护在 `lib/services/moderation_feedback.dart`。
 
 ### 主题消费
 
@@ -263,8 +235,14 @@ class _SomePageState extends State<SomePage> {
 final colors = Theme.of(context).extension<AppColors>()!;
 final cardColor = colors.postCard.cardBg;
 
-// 尺寸：直接从静态类取
-final padding = AppDimens.cardPadding;
+// 相关尺寸放在同一个具名 Record 中
+final avatar = DmTheme.avatar;
+final radius = avatar.size / 2;
+final gap = avatar.gap;
+
+// Dart 3.8 的常量表达式不能读取 Record 字段。
+// 构造参数默认值和 const 组件使用独立常量。
+const padding = EdgeInsets.all(AccountTheme.dialogPadding);
 ```
 
 ### 跨组件通信
@@ -273,7 +251,7 @@ final padding = AppDimens.cardPadding;
 
 ```dart
 // 广播型：计数器 +1，监听方自动刷新
-// services/account_display.dart
+// services/account/account_display.dart
 final ValueNotifier<int> accountDisplayEpoch = ValueNotifier<int>(0);
 void notifyAccountDisplayChanged() => accountDisplayEpoch.value++;
 
@@ -304,16 +282,12 @@ appNavigatorKey.currentState?.push(topDownRoute(TargetPage()));
 ```dart
 // main.dart
 WidgetsFlutterBinding.ensureInitialized();
-Hive.initFlutter();
-await Future.wait([
-  PostStorage.init(),
-  BindingCache.init(),
-  TimezoneService.init(),
-]);
+await Hive.initFlutter();
+await PostStorage.init();
+StartupPosts.start();
+await Future.wait([SessionService.instance.init(), TimezoneService.init()]);
 runApp(TreeholeApp(key: appKey));
 ```
-
-所有服务初始化在 `runApp` 之前完成，无延迟初始化。
 
 ## 关键设计决策
 
@@ -321,9 +295,11 @@ runApp(TreeholeApp(key: appKey));
 
 项目规模适中，`setState` + `ValueNotifier` 已足够。避免引入 Provider/Riverpod 的学习成本和样板代码。跨组件通信场景少，`ValueNotifier` 足够覆盖。
 
-### ApiService 为什么是单文件？
+### 会话和鉴权
 
-所有 HTTP 调用集中在 `ApiService`，便于统一错误处理、连接复用、mock 开关。DTO 数据类已拆到 `models/`，`api.dart` 只保留方法和传输辅助类（`ThumbnailData`）。
+登录和注册共用 `PhoneFlow`，验证码通过后才决定是否需要昵称。新会话通过安全存储保存。升级时旧令牌无法换取新版会话，需要重新验证手机号。已保存的新账号可在切换时各自续期。
+
+`ApiConfig` 支持通过 `--dart-define=API_ORIGIN=https://example.org` 和 `--dart-define=MEDIA_BASE=https://example.org/upload` 切换环境。使用不同后端时应隔离本地数据。HTTP 使用 Bearer，Socket.IO 仍在握手中传递会话。刷新时合并同一会话的并发请求，只在服务端明确返回 401 `SESSION_INVALID` 时重试原请求一次。网络错误不会触发写请求重放。
 
 ### 时间处理
 
@@ -336,19 +312,13 @@ runApp(TreeholeApp(key: appKey));
 
 | 数据类型 | 存储位置 | 封装 |
 |---------|---------|------|
-| 设备凭证（device_id/secret、指纹哈希） | FlutterSecureStorage | `DeviceCredentialStore` |
-| Session（session_id/secret） | FlutterSecureStorage | `DeviceCredentialStore` |
-| 用户令牌 | FlutterSecureStorage | `DeviceCredentialStore` |
-| 帖子缓存、评论、搜索历史 | Hive | `PostStorage` |
-| 绑定状态缓存 | Hive | `BindingCache` |
-| 主题偏好 | Hive | `PostStorage` |
+| 安装 ID、各账号的会话与长期凭证 | FlutterSecureStorage | `DeviceCredentialStore` |
+| 帖子缓存、评论、搜索历史和用户偏好 | Hive | `PostStorage` |
+| 消息缓存 | 按用户 ID 隔离的加密 Hive | `MessageCache` |
 
 ### 设备绑定模型
 
-- 一台设备可绑定多个账户，一个账户也可绑定到多台设备
-- 主设备（`isPrimary`）有特权，解绑需 2 天冷却期
-- 切号有锁（`LastSwitchResult.isLocked`），防频繁切换
-- 被踢下线通过 Socket.IO `binding.unbound` 事件实时通知
+`DeviceApi.bindings` 查询绑定历史，`DeviceApi.sessions` 查询有效会话，`DeviceApi.accounts` 查询本设备上的账户。解绑立即撤销目标设备的会话。换手机号需要分别验证原号码和新号码，完成后需重新登录。
 
 ### 触觉反馈
 
@@ -366,27 +336,26 @@ dart analyze          # 静态分析（CI 必须通过）
 
 ## 举报与自动隐藏
 
-帖子菜单可举报；回复长按提供复制、举报、收藏（占位）。同一内容由三个不同登录账号举报后自动隐藏，重复举报不计数。App 消费隐藏标记清理缓存。数据库迁移与部署步骤见 [REPORTS_DEPLOY.md](deploy/REPORTS_DEPLOY.md)。
+帖子菜单可举报；回复长按提供复制、举报、收藏（占位）。同一内容由三个不同登录账号举报后自动隐藏，重复举报不计数。App 消费隐藏标记清理缓存。数据库迁移与部署步骤见仓库外的 `../scripts/deploy/REPORTS_DEPLOY.md`。
 
 ## 消息缓存与私信审核
 
-消息列表和已加载历史按账号加密缓存，联网时增量同步。私信发送须通过审核，连续三条明确拒绝后关闭该账号发送能力；审核服务异常不计违规。数据库、审核配置与启用步骤见 [MESSAGE_CACHE_MODERATION_DEPLOY.md](deploy/MESSAGE_CACHE_MODERATION_DEPLOY.md)。
+消息列表和已加载历史按账号加密缓存，联网时增量同步。私信发送须通过审核，连续三条明确拒绝后关闭该账号发送能力；审核服务异常不计违规。数据库、审核配置与启用步骤见 `../scripts/deploy/MESSAGE_CACHE_MODERATION_DEPLOY.md`。
 
 ### 统一内容安全
 
-违规历史和账号封禁统一由后端内容安全模块管理。App 图片上传携带会话请求头；审核失败与账号封禁沿用底部小提示。处罚与数据库更名迁移见 [内容安全部署说明](deploy/CONTENT_SAFETY_DEPLOY.md)。本说明替代之前私信三次永久禁发规则。
+违规历史和账号封禁统一由后端内容安全模块管理。App 图片上传携带会话请求头；审核失败与账号封禁沿用底部小提示。处罚与数据库更名迁移见 `../scripts/deploy/CONTENT_SAFETY_DEPLOY.md`。本说明替代之前私信三次永久禁发规则。
 
 消息页左侧铃铛直接打开 Android/iOS 系统通知设置，空心/实心对勾状态取自操作系统权限。`app_settings: 7.0.0` 兼容当前 iOS CocoaPods 工程。
 
-铃铛样式在 [lib/theme/app_messages_theme.dart](lib/theme/app_messages_theme.dart) 中统一调整：
+铃铛样式在 [lib/theme/messages/messages_theme.dart](lib/theme/messages/messages_theme.dart) 中统一调整：
 
 - notificationBellOffsetX / notificationBellOffsetY：水平和垂直偏移，正数向右 / 向下，负数向左 / 向上。图标与点击区域一起移动，请保持按钮在顶栏内。
 - light / dark 中的 notificationBellOffColor、notificationBellOnColor、notificationCheckColor：浅色 / 深色主题下未开启、已开启、对勾的颜色。
-- notificationBellSize / notificationCheckSize：铃铛和对勾大小，单位为逻辑像素。
+- notification.bellSize / notification.checkSize：铃铛和对勾大小，单位为逻辑像素。
 
-补齐消息写入锁表与权限的手动 SQL 见 [MESSAGE_PUBLISH_LOCK_FIX.md](deploy/MESSAGE_PUBLISH_LOCK_FIX.md)。
+补齐消息写入锁表与权限的手动 SQL 见 `../scripts/deploy/MESSAGE_PUBLISH_LOCK_FIX.md`。
 
 首次启动后，未开启系统通知时显示一次“开启消息通知”确认弹窗；确认后请求系统授权。显示前在 Hive 的 dm_notification_preferences 中保存 startup_prompt_seen 标记，因此取消、关闭或拒绝授权后，后续启动也不再提醒；已有权限或以前已请求过授权的用户跳过提示。标记按本机安装保存，与账号无关，卸载或清除应用数据后会重置。
 
-消息页排版、会话摘要与后端启用步骤见 [MESSAGE_LIST_LAYOUT_DEPLOY.md](deploy/MESSAGE_LIST_LAYOUT_DEPLOY.md)。布局尺寸与颜色继续集中在 lib/theme/app_messages_theme.dart；常调的纵向参数包括 headerHeight、headerTitleOffsetY、clearUnreadOffsetY、moreActionsOffsetY、shortcutTopPadding、shortcutItemVerticalPadding、shortcutLabelGap、shortcutBottomPadding、conversationVerticalPadding、conversationTextGap 和 conversationMinHeight。
-\n三个系统入口到会话列表的距离由 shortcutBottomPadding 控制；对话摘要的最大单行宽度由 conversationPreviewMaxWidth 控制。\n
+消息页排版、会话摘要与后端启用步骤见 `../scripts/deploy/MESSAGE_LIST_LAYOUT_DEPLOY.md`。消息页顶栏、快捷入口和共用未读角标在 `MessagesTheme` 中调整。会话行使用 `DmTheme.conversation`、`DmTheme.avatar` 和 `DmTheme.summary`，分隔线缩进随头像位置自动计算。
