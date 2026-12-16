@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../api/core/api_exception.dart';
+import '../../api/user/auth.api.dart';
 import '../../services/account/phone_auth.service.dart';
 import '../../theme/account/sms_theme.dart';
 import '../../theme/common/app_colors.dart';
+import '../../widgets/account/phone_prefix_picker.dart';
+import '../../widgets/account/sms_primary_button.dart';
+import 'account_recovery_page.dart';
 import 'captcha_view.dart';
 
 class RegisterPage extends StatefulWidget {
@@ -32,8 +36,10 @@ class _RegisterPageState extends State<RegisterPage> {
   int _cooldown = 0;
   Timer? _cooldownTimer;
   String? _error;
+  RecoveryOptions? _options;
+  bool get _awaitingLookup => _flow.step == PhoneStep.name && _options == null;
 
-  bool _isValidPhone(String phone) => RegExp(r'^\d{11}$').hasMatch(phone);
+  PhoneRegion _region = PhoneRegion.mainland;
 
   @override
   void initState() {
@@ -74,18 +80,28 @@ class _RegisterPageState extends State<RegisterPage> {
     });
   }
 
-  void _reset() {
+  bool _restartIfExpired(ApiException error) {
+    if (error.code != 'PHONE_AUTH_FLOW_EXPIRED') return false;
+    if (mounted) _reset(expired: true);
+    return true;
+  }
+
+  void _reset({bool expired = false}) {
+    FocusScope.of(context).unfocus();
+    if (_flow.newNumber) _phoneController.clear();
     _cooldownTimer?.cancel();
     _name.clear();
     _codeController.clear();
     setState(() {
+      _options = null;
       _flow = PhoneAuthService(change: widget.changePhone);
-      _error = null;
+      _error = expired ? '本次验证已过期，请重新完成人机验证。' : null;
       _cooldown = 0;
     });
   }
 
   Future<void> _onPrimary() async {
+    if (_awaitingLookup) return _findAccounts();
     if (_flow.step == PhoneStep.phone) {
       await _sendCode();
       if (_codeSent && mounted) {
@@ -99,6 +115,7 @@ class _RegisterPageState extends State<RegisterPage> {
   }
 
   Future<void> _sendCode() async {
+    if (!_region.canSend(_phoneController.text.trim())) return;
     if (_sending || _submitting || _cooldown > 0 || !_flow.canResend) return;
     setState(() {
       _sending = true;
@@ -109,10 +126,33 @@ class _RegisterPageState extends State<RegisterPage> {
       if (!mounted) return;
       _startCooldown(result.cooldownSeconds);
       if (!result.sent) _error = '请在倒计时结束后重新发送';
-    } catch (e) {
-      _error = e.toString();
+    } on ApiException catch (e) {
+      if (_restartIfExpired(e)) return;
+      _error = e.message;
+    } catch (_) {
+      _error = '验证码发送失败，请稍后重试';
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _findAccounts() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final options = await _flow.findAccounts();
+      if (!mounted) return;
+      _options = options;
+    } on ApiException catch (e) {
+      if (_restartIfExpired(e)) return;
+      _error = '暂时无法查询旧账号，请重试。';
+    } catch (_) {
+      _error = '暂时无法查询旧账号，请重试。';
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -123,8 +163,15 @@ class _RegisterPageState extends State<RegisterPage> {
       _error = null;
     });
     try {
+      final verifying = _flow.step == PhoneStep.code;
       await _flow.submit(_codeController.text.trim(), _name.text.trim());
       if (!mounted) return;
+      if (verifying && _flow.step == PhoneStep.name) {
+        _cooldownTimer?.cancel();
+        _codeController.clear();
+        await _findAccounts();
+        return;
+      }
       if (_flow.step == PhoneStep.done) {
         Navigator.of(context).pop(true);
         return;
@@ -136,12 +183,12 @@ class _RegisterPageState extends State<RegisterPage> {
         _cooldown = 0;
       }
     } on ApiException catch (e) {
+      if (_restartIfExpired(e)) return;
       _error = switch (e.code) {
         'SMS_CODE_INVALID' => '验证码错误，请重试',
         'SMS_CODE_EXPIRED' => '验证码已过期，请重新发送',
         'NAME_TAKEN' => '昵称已被占用',
         'PHONE_AUTH_STATE_CHANGED' ||
-        'PHONE_AUTH_FLOW_EXPIRED' ||
         'SMS_CODE_ATTEMPTS_EXCEEDED' => '本次验证已失效，请重新开始',
         _ => e.message,
       };
@@ -154,132 +201,172 @@ class _RegisterPageState extends State<RegisterPage> {
 
   @override
   Widget build(BuildContext context) {
+    final options = _options;
+    if (options != null && options.candidates.isNotEmpty) {
+      return AccountRecoveryPage(
+        options: options,
+        flow: _flow,
+        onRestart: () => _reset(expired: true),
+      );
+    }
     final colors = Theme.of(context).extension<AppColors>()!.smsPage;
 
     final phone = _phoneController.text.trim();
     final code = _codeController.text.trim();
-    final canSend = _isValidPhone(phone) && !_sending && _cooldown == 0;
-    final naming = _flow.step == PhoneStep.name;
+    final canSend = _region.canSend(phone) && !_sending && _cooldown == 0;
+    final naming = _flow.step == PhoneStep.name && options != null;
+    final nameError = naming
+        ? PhoneAuthService.nicknameError(_name.text)
+        : null;
+    final visibleError = nameError ?? _error;
     final enabled =
         !_sending &&
         !_submitting &&
-        (naming
-            ? _name.text.trim().isNotEmpty
-            : _codeSent
-            ? code.length >= 4
-            : canSend);
-    return Scaffold(
-      backgroundColor: colors.pageBg,
-      body: SafeArea(
-        bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(
-            horizontal: SmsTheme.pageHPadding,
-          ),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              // 平移量 = 绝对左距 - 页面边距，使图标左缘精确落在
-              // backIconLeftInset 处（点击区宽度不影响图标位置）
-              child: Transform.translate(
-                offset: Offset(
-                  SmsTheme.back.iconLeftInset - SmsTheme.pageHPadding,
-                  0,
-                ),
-                child: IconButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  padding: EdgeInsets.zero,
-                  constraints: BoxConstraints.tightFor(
-                    width: SmsTheme.back.iconSize,
-                    height: SmsTheme.back.tapHeight,
-                  ),
-                  icon: Icon(
-                    Icons.arrow_back_ios_new,
-                    size: SmsTheme.back.iconSize,
-                    color: colors.title,
-                  ),
-                ),
-              ),
+        (_awaitingLookup ||
+            (naming
+                ? _name.text.isNotEmpty && nameError == null
+                : _codeSent
+                ? code.length >= 4
+                : canSend));
+    final form = ListView(
+      padding: const EdgeInsets.symmetric(horizontal: SmsTheme.pageHPadding),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          // 平移量 = 绝对左距 - 页面边距，使图标左缘精确落在
+          // backIconLeftInset 处（点击区宽度不影响图标位置）
+          child: Transform.translate(
+            offset: Offset(
+              SmsTheme.back.iconLeftInset - SmsTheme.pageHPadding,
+              0,
             ),
-            const SizedBox(height: SmsTheme.titleTopGap),
-            Text(
-              widget.changePhone
-                  ? (_flow.newNumber ? '验证新手机号' : '验证原手机号')
-                  : '手机号登录 / 注册',
-              style: TextStyle(
-                fontSize: SmsTheme.title.fontSize,
-                fontWeight: SmsTheme.title.fontWeight,
+            child: IconButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints.tightFor(
+                width: SmsTheme.back.iconSize,
+                height: SmsTheme.back.tapHeight,
+              ),
+              icon: Icon(
+                Icons.arrow_back_ios_new,
+                size: SmsTheme.back.iconSize,
                 color: colors.title,
               ),
             ),
-            const SizedBox(height: SmsTheme.subtitleTopGap),
-            Text(
-              widget.changePhone
-                  ? '验证原手机号和新手机号后，所有设备需重新登录。'
-                  : '完成短信验证后，新用户可设置昵称。',
-              style: TextStyle(
-                fontSize: SmsTheme.subtitle.fontSize,
-                height: SmsTheme.subtitle.lineHeight,
-                color: colors.subtitle,
+          ),
+        ),
+        const SizedBox(height: SmsTheme.titleTopGap),
+        Text(
+          widget.changePhone
+              ? (_flow.newNumber ? '验证新手机号' : '验证原手机号')
+              : '登录/注册',
+          style: TextStyle(
+            fontSize: SmsTheme.title.fontSize,
+            fontWeight: SmsTheme.title.fontWeight,
+            color: colors.title,
+          ),
+        ),
+        const SizedBox(height: SmsTheme.subtitleTopGap),
+        Text(
+          widget.changePhone
+              ? '验证原手机号和新手机号后，所有设备需重新登录。'
+              : naming
+              ? '该手机号尚未绑定账号。请输入昵称，注册新账号。'
+              : '验证手机号后，可登录、找回旧账号或注册新账号。',
+          style: TextStyle(
+            fontSize: SmsTheme.subtitle.fontSize,
+            height: SmsTheme.subtitle.lineHeight,
+            color: colors.subtitle,
+          ),
+        ),
+        const SizedBox(height: SmsTheme.formTopGap),
+        if (_flow.step == PhoneStep.captcha)
+          CaptchaView(
+            verifyHandler: _flow.start,
+            onVerified: (_) => setState(() => _error = null),
+          )
+        else ...[
+          if (naming) ...[
+            _buildBox(
+              colors,
+              child: TextField(
+                controller: _name,
+                autofocus: false,
+                onChanged: (_) => setState(() => _error = null),
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  hintText: '注册新账号的昵称',
+                ),
               ),
             ),
-            const SizedBox(height: SmsTheme.formTopGap),
-            if (_flow.step == PhoneStep.captcha)
-              CaptchaView(
-                verifyHandler: _flow.start,
-                onVerified: (_) => setState(() {}),
-              )
-            else ...[
-              if (naming)
-                _buildBox(
-                  colors,
-                  child: TextField(
-                    controller: _name,
-                    autofocus: true,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      hintText: '设置昵称',
-                    ),
-                  ),
-                )
-              else ...[
-                _buildPhoneBox(colors),
-                if (_codeSent) ...[
-                  const SizedBox(height: SmsTheme.fieldGap),
-                  _buildCodeBox(colors),
-                ],
-              ],
-              const SizedBox(height: SmsTheme.buttonTopGap),
-              _buildPrimaryButton(
-                colors,
-                naming
-                    ? '完成注册'
-                    : _codeSent
-                    ? '验证并继续'
-                    : _cooldown > 0
-                    ? '重新发送 $_cooldown s'
-                    : '发送验证码',
-                enabled ? _onPrimary : null,
-              ),
-              TextButton(
-                onPressed: _sending || _submitting ? null : _reset,
-                child: const Text('重新开始'),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: SmsTheme.errorTopGap),
+          ] else ...[
+            _buildPhoneBox(colors),
+            if (!_region.supportsSms) ...[
+              const SizedBox(height: 8),
               Text(
-                _error!,
+                '暂不支持向该地区发送验证码，请切换至 +86。',
                 style: TextStyle(
                   fontSize: SmsTheme.errorFontSize,
-                  color: colors.error,
+                  color: colors.subtitleEmphasis,
                 ),
               ),
             ],
+            if (_codeSent) ...[
+              const SizedBox(height: SmsTheme.fieldGap),
+              _buildCodeBox(colors),
+            ],
           ],
-        ),
-      ),
+          ...[
+            const SizedBox(height: SmsTheme.buttonTopGap),
+            SmsPrimaryButton(
+              label: _awaitingLookup
+                  ? '重试查询'
+                  : naming
+                  ? '完成注册'
+                  : _codeSent
+                  ? '验证并继续'
+                  : _cooldown > 0
+                  ? '重新发送 $_cooldown s'
+                  : '发送验证码',
+              loading: _sending || _submitting,
+              onPressed: enabled ? _onPrimary : null,
+            ),
+          ],
+        ],
+        if (visibleError != null) ...[
+          const SizedBox(height: SmsTheme.errorTopGap),
+          Text(
+            visibleError,
+            style: TextStyle(
+              fontSize: SmsTheme.errorFontSize,
+              color: colors.error,
+            ),
+          ),
+        ],
+      ],
+    );
+    return Scaffold(
+      backgroundColor: colors.pageBg,
+      body: SafeArea(child: form),
+      // 表单随键盘缩小，底部操作留在原位，由键盘覆盖。
+      bottomNavigationBar: _flow.step == PhoneStep.captcha
+          ? null
+          : SafeArea(
+              top: false,
+              maintainBottomViewPadding: true,
+              child: Padding(
+                padding: const EdgeInsets.only(
+                  bottom: SmsTheme.restartBottomGap,
+                ),
+                child: Center(
+                  heightFactor: 1,
+                  child: TextButton(
+                    onPressed: _sending || _submitting ? null : _reset,
+                    child: const Text('重新开始'),
+                  ),
+                ),
+              ),
+            ),
     );
   }
 
@@ -305,18 +392,18 @@ class _RegisterPageState extends State<RegisterPage> {
       colors,
       child: Row(
         children: [
-          Text(
-            '+86',
-            style: TextStyle(
-              fontSize: SmsTheme.prefix.fontSize,
-              fontWeight: SmsTheme.prefix.fontWeight,
-              color: colors.fieldText,
-            ),
-          ),
-          Icon(
-            Icons.expand_more,
-            size: SmsTheme.prefix.iconSize,
-            color: colors.prefixIcon,
+          PhonePrefixPicker(
+            region: _region,
+            onChanged: _awaitingLookup || _codeSent || _sending || _submitting
+                ? null
+                : (region) {
+                    _phoneController.clear();
+                    setState(() {
+                      _region = region;
+                      _error = null;
+                    });
+                    _phoneFocusNode.requestFocus();
+                  },
           ),
           const SizedBox(width: SmsTheme.prefixGap),
           Container(
@@ -328,12 +415,12 @@ class _RegisterPageState extends State<RegisterPage> {
           Expanded(
             child: TextField(
               controller: _phoneController,
-              readOnly: _codeSent || _sending,
+              readOnly: _awaitingLookup || _codeSent || _sending,
               focusNode: _phoneFocusNode,
               keyboardType: TextInputType.phone,
               inputFormatters: [
                 FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(11),
+                LengthLimitingTextInputFormatter(_region.maxDigits),
               ],
               style: TextStyle(
                 fontSize: SmsTheme.field.fontSize,
@@ -412,46 +499,6 @@ class _RegisterPageState extends State<RegisterPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildPrimaryButton(
-    SmsPageColors colors,
-    String label,
-    VoidCallback? onPressed,
-  ) {
-    return SizedBox(
-      width: double.infinity,
-      height: SmsTheme.button.height,
-      child: ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: colors.buttonBg,
-          foregroundColor: colors.buttonText,
-          disabledBackgroundColor: colors.buttonBg.withValues(alpha: 0.4),
-          disabledForegroundColor: colors.buttonText,
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(SmsTheme.button.radius),
-          ),
-        ),
-        child: (_sending || _submitting)
-            ? SizedBox(
-                width: SmsTheme.button.spinnerSize,
-                height: SmsTheme.button.spinnerSize,
-                child: CircularProgressIndicator(
-                  strokeWidth: SmsTheme.button.spinnerStroke,
-                  valueColor: AlwaysStoppedAnimation(colors.buttonText),
-                ),
-              )
-            : Text(
-                label,
-                style: TextStyle(
-                  fontSize: SmsTheme.button.fontSize,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
       ),
     );
   }

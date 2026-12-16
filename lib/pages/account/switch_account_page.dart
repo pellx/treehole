@@ -59,7 +59,9 @@ class _SwitchAccountPageState extends State<SwitchAccountPage> {
         children: [
           if (s.hasError)
             TextButton(
-              onPressed: () => setState(() => _accounts = DeviceApi.accounts()),
+              onPressed: () => setState(() {
+                _accounts = DeviceApi.accounts();
+              }),
               child: Text('${s.error}，点击重试'),
             ),
           if (s.hasData)

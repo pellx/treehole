@@ -23,6 +23,7 @@ class SmsTheme {
   static const double formTopGap = 16;
   static const double fieldGap = 16;
   static const double buttonTopGap = 20;
+  static const double restartBottomGap = 12;
   static const double errorTopGap = 16;
   static const double errorFontSize = 13;
 
@@ -30,7 +31,7 @@ class SmsTheme {
   static const box = (height: 56.0, radius: 14.0, borderWidth: 1.0);
   static const double boxHPadding = 16;
 
-  // ── +86 前缀 ──
+  // ── 手机区号 ──
   static const prefix = (
     fontSize: 18.0,
     fontWeight: FontWeight.w600,
@@ -52,11 +53,23 @@ class SmsTheme {
   static const double suffixHPadding = 8;
   static const double suffixVPadding = 8;
 
+  // 原账号确认页
+  static const double savedAvatarRadius = 28;
+  static const double savedAvatarGap = 14;
+  static const double savedNameGap = 6;
+  static const double savedMetaGap = 2;
+  static const double savedTagHPadding = 8;
+  static const double savedTagVPadding = 2;
+  static const double savedTagRadius = 4;
+  static const double savedRegisterFontSize = 15;
+  static const double savedDisclaimerFontSize = 12;
+
   // ── 主按钮 ──
   static const button = (
-    height: 52.0,
-    radius: 26.0,
-    fontSize: 18.0,
+    height: 50.0,
+    radius: 14.0,
+    fontSize: 16.0,
+    secondaryFontSize: 14.0,
     spinnerSize: 20.0,
     spinnerStroke: 2.0,
   );

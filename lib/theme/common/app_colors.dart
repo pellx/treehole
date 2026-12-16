@@ -251,6 +251,12 @@ class RegisterColors {
 
 /// 手机号验证码页（sms_login / sms_register）配色
 class SmsPageColors {
+  final Color savedTitle;
+  final Color savedSubtitle;
+  final Color subtitleEmphasis;
+  final Color savedCardBg;
+  final Color savedCardBorder;
+  final Color savedMeta;
   final Color pageBg;
   final Color title;
   final Color subtitle;
@@ -266,6 +272,12 @@ class SmsPageColors {
   final Color error;
 
   const SmsPageColors({
+    required this.savedTitle,
+    required this.savedSubtitle,
+    required this.subtitleEmphasis,
+    required this.savedCardBg,
+    required this.savedCardBorder,
+    required this.savedMeta,
     required this.pageBg,
     required this.title,
     required this.subtitle,
@@ -581,6 +593,12 @@ static const registerDark = RegisterColors(
 );
 
 static const smsLight = SmsPageColors(
+    savedTitle: Color(0xFF333333),
+    savedSubtitle: Color(0xFF747474),
+    subtitleEmphasis: Color(0xFFB54B00),
+    savedCardBg: Color(0xFFF7F8F7),
+    savedCardBorder: Color(0x14333333),
+    savedMeta: Color(0xFF747474),
   pageBg:         Color(0xFFFFFFFF),
   title:          Color(0xFF333333),
   subtitle:       Color(0x73333333),
@@ -597,6 +615,12 @@ static const smsLight = SmsPageColors(
 );
 
 static const smsDark = SmsPageColors(
+    savedTitle: Color(0xFFFFFFFF),
+    savedSubtitle: Color(0xFF9EA3A0),
+    subtitleEmphasis: Color(0xFFFFA64D),
+    savedCardBg: Color(0xFF2C2D2C),
+    savedCardBorder: Color(0x14FFFFFF),
+    savedMeta: Color(0xFF8C928F),
   pageBg:         Color(0xFF222222),
   title:          Color(0xFFd3d3d3),
   subtitle:       Color(0x73d3d3d3),

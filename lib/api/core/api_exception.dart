@@ -41,10 +41,11 @@ class ApiException implements Exception {
         : raw is String
         ? raw
         : '请求失败 ($status)';
+    final code = body['code']?.toString() ?? message;
     return ApiException(
-      message,
+      code == 'DEVICE_ACCOUNT_LIMIT' ? '本机已达到账号上限，请登录已有账号。' : message,
       status: status,
-      code: body['code']?.toString() ?? message,
+      code: code,
       details: body,
     );
   }

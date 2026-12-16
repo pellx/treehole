@@ -40,6 +40,7 @@ class _UserPageState extends State<UserPage> {
   String? _error;
   DateTime? _nextRename;
   String? _avatarUrl;
+  String? _phoneLast4;
   VoidCallback? _dismissAvatarProgress;
   bool _uploadingAvatar = false;
   bool _choosingAvatar = false;
@@ -70,6 +71,7 @@ class _UserPageState extends State<UserPage> {
     _dismissAvatarProgress?.call();
     _dismissAvatarProgress = null;
     _accountGeneration++;
+    _phoneLast4 = null;
     _avatarUrl = null;
     _uploadingAvatar = false;
     _nameController.text =
@@ -132,7 +134,10 @@ class _UserPageState extends State<UserPage> {
       if (!mounted || generation != _accountGeneration) return;
       final path = result?.files.single.path;
       if (path == null) return;
-      preparedAvatar = await AvatarCropperService.crop(path, theme: Theme.of(context));
+      preparedAvatar = await AvatarCropperService.crop(
+        path,
+        theme: Theme.of(context),
+      );
       if (!mounted ||
           generation != _accountGeneration ||
           preparedAvatar == null) {
@@ -184,6 +189,7 @@ class _UserPageState extends State<UserPage> {
         _nameController.text = profile.userDisplayId;
       }
       _displayIdChangedAt = profile.displayIdChangedAt;
+      _phoneLast4 = profile.phoneLast4;
       if (avatarRevision == _avatarRevision) _avatarUrl = profile.avatarUrl;
     });
     if (profile.userDisplayId.isNotEmpty) {
@@ -245,7 +251,8 @@ class _UserPageState extends State<UserPage> {
       _exitNameEditing(error: '名字不能为空');
       return;
     }
-    final current = AccountStorage.getDisplayName() ?? AccountStorage.getUserName();
+    final current =
+        AccountStorage.getDisplayName() ?? AccountStorage.getUserName();
     if (name == current) {
       _nameFocus.unfocus();
       setState(() {
@@ -399,9 +406,10 @@ class _UserPageState extends State<UserPage> {
                               AccountTheme.dialog.actionRadius,
                             ),
                           ),
-                          textStyle: const TextStyle(
-                            fontSize: AccountTheme.dialogActionFontSize,
-                          ),
+                          textStyle: Theme.of(context).textTheme.labelLarge!
+                              .copyWith(
+                                fontSize: AccountTheme.dialogActionFontSize,
+                              ),
                         ),
                         child: const Text('取消'),
                       ),
@@ -427,9 +435,10 @@ class _UserPageState extends State<UserPage> {
                               AccountTheme.dialog.actionRadius,
                             ),
                           ),
-                          textStyle: const TextStyle(
-                            fontSize: AccountTheme.dialogActionFontSize,
-                          ),
+                          textStyle: Theme.of(context).textTheme.labelLarge!
+                              .copyWith(
+                                fontSize: AccountTheme.dialogActionFontSize,
+                              ),
                         ),
                         child: const Text('退出'),
                       ),
@@ -513,6 +522,19 @@ class _UserPageState extends State<UserPage> {
                                 '更换手机号',
                                 Icons.phone_android,
                                 _changePhone,
+                                trailing: _phoneLast4 == null
+                                    ? null
+                                    : Flexible(
+                                        child: Text(
+                                          '**** $_phoneLast4',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: onSurface.withValues(
+                                              alpha: 0.65,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                               ),
                             ]),
                             const SizedBox(height: 20),
@@ -776,8 +798,9 @@ class _UserPageState extends State<UserPage> {
     Color onSurface,
     String title,
     IconData icon,
-    VoidCallback onTap,
-  ) => _listTile(
+    VoidCallback onTap, {
+    Widget? trailing,
+  }) => _listTile(
     colors,
     onSurface,
     icon: icon,
@@ -786,7 +809,7 @@ class _UserPageState extends State<UserPage> {
       HapticFeedback.lightImpact();
       onTap();
     },
-    trailing: null,
+    trailing: trailing,
   );
 
   Widget _listTile(

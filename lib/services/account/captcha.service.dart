@@ -21,6 +21,44 @@ import '../../config/local.dart';
 ///   - region 仅接受 'cn'/'sgp'，须与服务端 VerifyIntelligentCaptcha
 ///     端点地域一致，否则验证请求报错。
 class CaptchaPage {
+  /// 托管页和内联页共用。只限制文档本身，滑块仍能接收原生触摸事件。
+  static const lockLayout = r'''
+    (() => {
+      const root = document.getElementById('captcha-element');
+      const viewport = document.querySelector('meta[name="viewport"]');
+      // The hosted widget uses a fixed 320 CSS pixel canvas.
+      const scale = Math.min(1, window.innerWidth / 320);
+      if (viewport) viewport.content = 'width=device-width, initial-scale=' +
+        scale + ', minimum-scale=' + scale + ', maximum-scale=' + scale +
+        ', user-scalable=no';
+      for (const el of [document.documentElement, document.body]) {
+        el.style.overflow = 'hidden';
+        el.style.overscrollBehavior = 'none';
+        el.style.touchAction = 'none';
+        el.style.webkitUserSelect = 'none';
+        el.style.webkitTouchCallout = 'none';
+      }
+      if (!root) return;
+      let last = 0;
+      function measure() {
+        const bottom = Math.max(root.getBoundingClientRect().bottom,
+          root.scrollHeight, document.body.offsetHeight);
+        const height = Math.ceil(bottom * scale);
+        if (height !== last) {
+          last = height;
+          CaptchaLayout.postMessage(String(height));
+        }
+      }
+      if (window.ResizeObserver) {
+        const sizes = new ResizeObserver(measure);
+        sizes.observe(root);
+        sizes.observe(document.body);
+      }
+      new MutationObserver(measure).observe(root, {childList: true, subtree: true});
+      measure();
+    })();
+  ''';
+
   CaptchaPage._();
 
   /// 托管验证页（与 [buildHtml] 内容一致，部署在站点 webroot

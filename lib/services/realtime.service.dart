@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../api/core/api_config.dart';
+import '../api/core/test_access.dart';
 
 /// `binding.unbound` 推送摘要（含踢人设备，字段对齐 README 附录 E）
 class BindingUnboundInfo {
@@ -161,20 +162,18 @@ class RealtimeService {
     _connectedSecret = sessionSecret;
     connectionLabel.value = '连接中…';
 
-    final socket = io.io(
-      _host,
-      io.OptionBuilder()
-          .setPath(_path)
-          .setAuth({'session_id': sessionId, 'session_secret': sessionSecret})
-          .setTransports(['websocket'])
-          .enableAutoConnect()
-          .enableReconnection()
-          .setReconnectionAttempts(20)
-          .setReconnectionDelay(1000)
-          .setReconnectionDelayMax(10000)
-          .enableForceNew()
-          .build(),
-    );
+    final options = io.OptionBuilder()
+        .setPath(_path)
+        .setAuth({'session_id': sessionId, 'session_secret': sessionSecret})
+        .setTransports(['websocket'])
+        .enableAutoConnect()
+        .enableReconnection()
+        .setReconnectionAttempts(20)
+        .setReconnectionDelay(1000)
+        .setReconnectionDelayMax(10000)
+        .enableForceNew();
+    if (TestAccess.enabled) options.setWebSocketConnector(TestAccess.connect);
+    final socket = io.io(_host, options.build());
 
     _socket = socket;
     final boundSessionId = sessionId;

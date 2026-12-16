@@ -1,4 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+
+import '../../api/core/api_client.dart';
+import '../../api/core/test_access.dart';
 
 /// Shows only the approved server avatar; network errors fall back to the default.
 class UserAvatar extends StatelessWidget {
@@ -32,6 +37,18 @@ class UserAvatar extends StatelessWidget {
       return Image.asset(assetPath!, fit: BoxFit.cover);
     }
     if (url == null || url!.isEmpty) return _fallback();
+    if (TestAccess.enabled) {
+      final uri = Uri.tryParse(url!);
+      if (uri == null || !uri.path.startsWith('/user-icon/')) {
+        return _fallback();
+      }
+      final target = Uri.parse(TestAccess.origin).replace(path: uri.path);
+      return _TestAvatar(
+        key: ValueKey(target),
+        url: target.toString(),
+        fallback: _fallback(),
+      );
+    }
     return Image.network(
       url!,
       fit: BoxFit.cover,
@@ -59,4 +76,29 @@ class UserAvatar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _TestAvatar extends StatefulWidget {
+  const _TestAvatar({super.key, required this.url, required this.fallback});
+  final String url;
+  final Widget fallback;
+
+  @override
+  State<_TestAvatar> createState() => _TestAvatarState();
+}
+
+class _TestAvatarState extends State<_TestAvatar> {
+  late final _bytes = ApiClient.bytes(widget.url);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: _bytes,
+    builder: (_, snapshot) => snapshot.hasData
+        ? Image.memory(
+            snapshot.data!,
+            fit: BoxFit.cover,
+            errorBuilder: (_, error, stack) => widget.fallback,
+          )
+        : widget.fallback,
+  );
 }

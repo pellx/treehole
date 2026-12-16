@@ -123,11 +123,10 @@ Future<T?> showAppSelectorSheet<T>({
     builder: (ctx) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Container(
-          decoration: BoxDecoration(
-            color: colors.common.surface,
-            borderRadius: BorderRadius.circular(14),
-          ),
+        child: Material(
+          color: colors.common.surface,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

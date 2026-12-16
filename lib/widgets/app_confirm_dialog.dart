@@ -73,9 +73,10 @@ Future<bool?> showAppConfirmDialog(
                             AccountTheme.dialog.actionRadius,
                           ),
                         ),
-                        textStyle: const TextStyle(
-                          fontSize: AccountTheme.dialogActionFontSize,
-                        ),
+                        textStyle: Theme.of(context).textTheme.labelLarge!
+                            .copyWith(
+                              fontSize: AccountTheme.dialogActionFontSize,
+                            ),
                       ),
                       child: Text(cancelText),
                     ),
@@ -101,9 +102,10 @@ Future<bool?> showAppConfirmDialog(
                             AccountTheme.dialog.actionRadius,
                           ),
                         ),
-                        textStyle: const TextStyle(
-                          fontSize: AccountTheme.dialogActionFontSize,
-                        ),
+                        textStyle: Theme.of(context).textTheme.labelLarge!
+                            .copyWith(
+                              fontSize: AccountTheme.dialogActionFontSize,
+                            ),
                       ),
                       child: Text(confirmText),
                     ),

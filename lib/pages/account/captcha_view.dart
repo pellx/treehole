@@ -1,7 +1,13 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../api/core/api_client.dart';
 import '../../api/core/api_exception.dart';
+import '../../api/core/test_access.dart';
 import '../../config/local.dart';
 import '../../services/account/captcha.service.dart';
 
@@ -15,14 +21,10 @@ class CaptchaView extends StatefulWidget {
   /// 校验通过回调，参数为服务端签发的 flow_id
   final ValueChanged<String> onVerified;
 
-  /// 视图高度：需容纳挑战面板（拼图/滑块）在验证条下方展开
-  final double height;
-
   const CaptchaView({
     super.key,
     required this.verifyHandler,
     required this.onVerified,
-    this.height = 320,
   });
 
   @override
@@ -30,7 +32,14 @@ class CaptchaView extends StatefulWidget {
 }
 
 class _CaptchaViewState extends State<CaptchaView> {
+  // Let the native slider receive the initial pointer and the entire drag
+  // before the surrounding ListView can claim it as a scroll.
+  static final _gestures = <Factory<OneSequenceGestureRecognizer>>{
+    Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+  };
+
   WebViewController? _controller;
+  double _height = 40;
   String? _error;
   bool _useHostedPage = true;
   bool _verifying = false;
@@ -45,11 +54,26 @@ class _CaptchaViewState extends State<CaptchaView> {
   /// 官方 App 接入文档做法）；托管页主框架加载失败时回退到内联 HTML
   /// （内容一致）。整页重载同时重置 SDK 初始化状态。
   void _loadPage() {
-    setState(() => _error = null);
+    _error = null;
+    _height = 40;
     final controller = WebViewController();
     controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..enableZoom(false)
+      ..setOverScrollMode(WebViewOverScrollMode.never)
+      ..setVerticalScrollBarEnabled(false)
+      ..setHorizontalScrollBarEnabled(false)
       ..setBackgroundColor(Colors.transparent)
+      ..addJavaScriptChannel(
+        'CaptchaLayout',
+        onMessageReceived: (message) {
+          if (!mounted || controller != _controller) return;
+          final height = double.tryParse(message.message);
+          if (height == null || !height.isFinite) return;
+          final next = height.ceilToDouble().clamp(40.0, 600.0).toDouble();
+          if (next != _height) setState(() => _height = next);
+        },
+      )
       ..addJavaScriptChannel('CaptchaChannel', onMessageReceived: _onMessage)
       ..setNavigationDelegate(
         NavigationDelegate(
@@ -73,6 +97,7 @@ class _CaptchaViewState extends State<CaptchaView> {
             }
             if (!mounted) return;
             try {
+              await controller.runJavaScript(CaptchaPage.lockLayout);
               await controller.runJavaScript('window.__renderCaptcha()');
             } catch (e) {
               debugPrint('[CaptchaView] render call failed: $e');
@@ -90,7 +115,9 @@ class _CaptchaViewState extends State<CaptchaView> {
           },
         ),
       );
-    if (_useHostedPage) {
+    if (_useHostedPage && TestAccess.enabled) {
+      _loadTestPage(controller);
+    } else if (_useHostedPage) {
       // 官方建议验证码页面禁用缓存，确保可及时获取最新验证码
       controller.loadRequest(
         CaptchaPage.pageUri,
@@ -100,6 +127,19 @@ class _CaptchaViewState extends State<CaptchaView> {
       controller.loadHtmlString(CaptchaPage.buildHtml(), baseUrl: kPowApiBase);
     }
     setState(() => _controller = controller);
+  }
+
+  // Keep credentials out of WebView navigation and third-party SDK requests.
+  Future<void> _loadTestPage(WebViewController controller) async {
+    try {
+      final bytes = await ApiClient.bytes(CaptchaPage.pageUri.toString());
+      if (!mounted || controller != _controller) return;
+      await controller.loadHtmlString(utf8.decode(bytes), baseUrl: kPowApiBase);
+    } catch (_) {
+      if (!mounted || controller != _controller) return;
+      _useHostedPage = false;
+      _loadPage();
+    }
   }
 
   Future<void> _onMessage(JavaScriptMessage msg) async {
@@ -141,13 +181,16 @@ class _CaptchaViewState extends State<CaptchaView> {
     // 无加载指示：页面背景透明，SDK 渲染完成前自然为空白，
     // 避免加载图标在「通过一些测试」阶段闪现
     return SizedBox(
-      height: widget.height,
+      height: _error == null ? _height : 80,
       width: double.infinity,
       child: _error != null
           ? _buildError(context)
           : _controller == null
           ? const SizedBox.shrink()
-          : WebViewWidget(controller: _controller!),
+          : WebViewWidget(
+              controller: _controller!,
+              gestureRecognizers: _gestures,
+            ),
     );
   }
 

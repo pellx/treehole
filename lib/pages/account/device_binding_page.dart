@@ -27,7 +27,11 @@ class _DeviceBindingPageState extends State<DeviceBindingPage> {
         if (mounted) Navigator.pop(context);
         return;
       }
-      if (mounted) setState(() => _devices = DeviceApi.bindings());
+      if (mounted) {
+        setState(() {
+          _devices = DeviceApi.bindings();
+        });
+      }
     } catch (e) {
       if (mounted) showAppToast(context, message: e.toString());
     } finally {
@@ -44,7 +48,9 @@ class _DeviceBindingPageState extends State<DeviceBindingPage> {
         if (s.hasError) {
           return Center(
             child: TextButton(
-              onPressed: () => setState(() => _devices = DeviceApi.bindings()),
+              onPressed: () => setState(() {
+                _devices = DeviceApi.bindings();
+              }),
               child: Text('${s.error}，点击重试'),
             ),
           );

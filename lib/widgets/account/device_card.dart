@@ -168,9 +168,10 @@ class _DeviceCardState extends State<DeviceCard> {
                               AccountTheme.dialog.actionRadius,
                             ),
                           ),
-                          textStyle: const TextStyle(
-                            fontSize: AccountTheme.dialogActionFontSize,
-                          ),
+                          textStyle: Theme.of(context).textTheme.labelLarge!
+                              .copyWith(
+                                fontSize: AccountTheme.dialogActionFontSize,
+                              ),
                         ),
                         child: const Text('取消'),
                       ),
@@ -196,9 +197,10 @@ class _DeviceCardState extends State<DeviceCard> {
                               AccountTheme.dialog.actionRadius,
                             ),
                           ),
-                          textStyle: const TextStyle(
-                            fontSize: AccountTheme.dialogActionFontSize,
-                          ),
+                          textStyle: Theme.of(context).textTheme.labelLarge!
+                              .copyWith(
+                                fontSize: AccountTheme.dialogActionFontSize,
+                              ),
                         ),
                         child: const Text('确认'),
                       ),
@@ -288,7 +290,10 @@ class _DeviceCardState extends State<DeviceCard> {
                         ] else ...[
                           Expanded(child: _nameField(onSurface)),
                           Transform.translate(
-                            offset: Offset(AccountTheme.deviceCard.renameGap, 0),
+                            offset: Offset(
+                              AccountTheme.deviceCard.renameGap,
+                              0,
+                            ),
                             child: _editButton(onSurface),
                           ),
                         ],

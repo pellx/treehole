@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'api_config.dart';
 import 'api_exception.dart';
 import 'auth_interceptor.dart';
+import 'test_access.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -19,7 +20,7 @@ abstract final class ApiClient {
       receiveTimeout: ApiConfig.timeout,
       followRedirects: false,
     ),
-  );
+  )..interceptors.add(InterceptorsWrapper(onRequest: TestAccess.authorize));
   static AuthInterceptor? auth;
   static final _keys = <String, String>{};
 
