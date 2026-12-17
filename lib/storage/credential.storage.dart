@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 
@@ -12,6 +13,14 @@ abstract final class CredentialStorage {
   static final _accounts = <int, Session>{};
   static Session? _current;
   static Session? get current => _current;
+  static final _owner = ValueNotifier<int?>(null);
+  static ValueListenable<int?> get owner => _owner;
+
+  static String localKey(String name) {
+    final userId = current?.userId;
+    return userId == null ? 'guest:$name' : 'user:$userId:$name';
+  }
+
   static late String installationId;
   static Session? saved(int uid) => _accounts[uid];
   static Future<int?> getSessionId() async => current?.id;
@@ -23,7 +32,10 @@ abstract final class CredentialStorage {
     final raw = await _storage.read(key: _key);
     _accounts.clear();
     _current = null;
-    if (raw == null) return;
+    if (raw == null) {
+      _owner.value = null;
+      return;
+    }
     // Corrupt optional credentials must not prevent browsing public posts.
     try {
       final record = jsonDecode(raw) as Map;
@@ -37,6 +49,7 @@ abstract final class CredentialStorage {
     } on TypeError {
       _accounts.clear();
     }
+    _owner.value = current?.userId;
   }
 
   // Order writes even if a refresh overlaps logout or an account switch.
@@ -45,6 +58,7 @@ abstract final class CredentialStorage {
     if (remove != null) _accounts.remove(remove);
     if (next != null) _accounts[next.userId] = next;
     _current = next;
+    _owner.value = next?.userId;
     final data = jsonEncode({
       'active': next?.userId,
       'accounts': _accounts.values.map((s) => s.toJson()).toList(),

@@ -1,18 +1,21 @@
 import 'package:hive/hive.dart';
 
+import 'credential.storage.dart';
+
 abstract final class SearchStorage {
   static Box get _searchHistoryBox => Hive.box('search_history');
+  static String get _key => CredentialStorage.localKey('queries');
 
   // ---- 搜索历史 ----
 
   static List<String> getSearchHistory() {
-    final raw = _searchHistoryBox.get('queries');
+    final raw = _searchHistoryBox.get(_key);
     if (raw == null) return [];
-    return (raw as List).cast<String>();
+    return List<String>.from(raw as List);
   }
 
   static Future<void> saveSearchHistory(List<String> queries) async {
-    await _searchHistoryBox.put('queries', queries);
+    await _searchHistoryBox.put(_key, queries);
   }
 
   static Future<void> addSearchHistory(String query) async {
@@ -26,7 +29,7 @@ abstract final class SearchStorage {
   }
 
   static Future<void> clearSearchHistory() async {
-    await _searchHistoryBox.delete('queries');
+    await _searchHistoryBox.delete(_key);
   }
 
   static Future<void> removeSearchHistory(String query) async {

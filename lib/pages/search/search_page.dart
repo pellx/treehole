@@ -5,6 +5,7 @@ import '../../models/post/comment.model.dart';
 import '../../models/post/post.model.dart';
 import '../../models/post/post_meta.model.dart';
 import '../../services/post/post.service.dart';
+import '../../storage/credential.storage.dart';
 import '../../storage/post.storage.dart';
 import '../../storage/search.storage.dart';
 import '../../theme/common/app_colors.dart';
@@ -20,14 +21,24 @@ import '../../widgets/post/image_overlay.dart';
 import '../../widgets/post/post_card.dart';
 
 /// 搜索页：顶部输入栏 + 搜索历史
-class SearchPage extends StatefulWidget {
+class SearchPage extends StatelessWidget {
   const SearchPage({super.key});
 
   @override
-  State<SearchPage> createState() => _SearchPageState();
+  Widget build(BuildContext context) => ValueListenableBuilder<int?>(
+    valueListenable: CredentialStorage.owner,
+    builder: (_, owner, _) => _AccountSearch(key: ValueKey(owner)),
+  );
 }
 
-class _SearchPageState extends State<SearchPage> {
+class _AccountSearch extends StatefulWidget {
+  const _AccountSearch({super.key});
+
+  @override
+  State<_AccountSearch> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends State<_AccountSearch> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
   final _scrollController = ScrollController();
@@ -193,6 +204,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _loadHistory() async {
+    if (!mounted) return;
     final history = SearchStorage.getSearchHistory();
     setState(() {
       _history = history;
@@ -206,6 +218,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _showClearHistoryConfirm() async {
+    final owner = CredentialStorage.current?.userId;
     final confirmed = await showAppConfirmDialog(
       context,
       title: '清空搜索历史',
@@ -213,7 +226,9 @@ class _SearchPageState extends State<SearchPage> {
       cancelText: '取消',
       confirmText: '清空',
     );
-    if (confirmed == true) {
+    if (mounted &&
+        confirmed == true &&
+        owner == CredentialStorage.current?.userId) {
       _clearHistory();
     }
   }

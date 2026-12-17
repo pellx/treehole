@@ -50,7 +50,7 @@ abstract final class PostStorage {
           }
         }
         await _postBox.delete(id);
-        await DraftStorage.clearCommentDraft(id);
+        await DraftStorage.removeHiddenPostDrafts(id);
       }
       await _commentBox.deleteAll(_hiddenComments);
       for (final key in _postBox.keys.whereType<int>().toList()) {

@@ -113,9 +113,18 @@ class _PostCardState extends State<PostCard> {
   void initState() {
     super.initState();
     PostStorage.visibilityRevision.addListener(_visibilityChanged);
+    CredentialStorage.owner.addListener(_accountChanged);
     widget.onNeedCommentRefresh?.call();
     _commentController.addListener(_onCommentTextChanged);
     _commentFocusNode.addListener(_onCommentFocusChanged);
+  }
+
+  void _accountChanged() {
+    _dismissCommentOverlay();
+    _commentController.removeListener(_onCommentTextChanged);
+    _commentController.clear();
+    _commentController.addListener(_onCommentTextChanged);
+    _commentMultiLine = false;
   }
 
   void _visibilityChanged() {
@@ -177,6 +186,7 @@ class _PostCardState extends State<PostCard> {
   @override
   void dispose() {
     PostStorage.visibilityRevision.removeListener(_visibilityChanged);
+    CredentialStorage.owner.removeListener(_accountChanged);
     _commentController.removeListener(_onCommentTextChanged);
     _commentFocusNode.removeListener(_onCommentFocusChanged);
     _commentOverlay?.remove();
@@ -917,6 +927,8 @@ class _PostCardState extends State<PostCard> {
   }
 
   Future<void> _submitComment() async {
+    final owner = CredentialStorage.current?.userId;
+    final postId = widget.post.id;
     HapticFeedback.mediumImpact();
     final content = _commentController.text.trim();
     if (content.isEmpty) return;
@@ -928,7 +940,11 @@ class _PostCardState extends State<PostCard> {
         content: content,
         isAnonymous: !_commentHasAuthor,
       );
-      if (!mounted) return;
+      if (!mounted ||
+          owner != CredentialStorage.current?.userId ||
+          widget.post.id != postId) {
+        return;
+      }
       _commentController.clear();
       DraftStorage.clearCommentDraft(widget.post.id);
       PostStorage.saveComment(result);
@@ -1317,9 +1333,7 @@ class _PostCardState extends State<PostCard> {
     overlay.insert(_commentOverlay!);
     // 恢复草稿
     final draft = DraftStorage.getCommentDraft(widget.post.id);
-    if (draft != null && draft.isNotEmpty) {
-      _commentController.text = draft;
-    }
+    _commentController.text = draft ?? '';
     _commentKeyboardVisible = false;
     _commentLastAlignedBottomInset = -1;
     // 先聚焦唤出键盘，再滚动对齐

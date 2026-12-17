@@ -15,6 +15,7 @@ import '../../models/post/post_draft.model.dart';
 import '../../services/account/session.service.dart';
 import '../../services/post/moderation_feedback.dart';
 import '../../storage/account.storage.dart';
+import '../../storage/credential.storage.dart';
 import '../../storage/draft.storage.dart';
 import '../../storage/image.storage.dart';
 import '../../theme/common/app_colors.dart';
@@ -26,11 +27,21 @@ import '../../widgets/post/image_overlay.dart';
 import '../account/register_page.dart';
 import '../settings/settings_navigation.dart';
 
-class PostCreatePage extends StatefulWidget {
+class PostCreatePage extends StatelessWidget {
   const PostCreatePage({super.key});
 
   @override
-  State<PostCreatePage> createState() => _PostCreatePageState();
+  Widget build(BuildContext context) => ValueListenableBuilder<int?>(
+    valueListenable: CredentialStorage.owner,
+    builder: (_, owner, _) => _PostEditor(key: ValueKey(owner)),
+  );
+}
+
+class _PostEditor extends StatefulWidget {
+  const _PostEditor({super.key});
+
+  @override
+  State<_PostEditor> createState() => _PostCreatePageState();
 }
 
 class _PickedFile {
@@ -45,7 +56,7 @@ class _PickedFile {
   });
 }
 
-class _PostCreatePageState extends State<PostCreatePage>
+class _PostCreatePageState extends State<_PostEditor>
     with SingleTickerProviderStateMixin {
   final _titleController = TextEditingController();
   final _contentController = TextEditingController();
@@ -391,6 +402,7 @@ class _PostCreatePageState extends State<PostCreatePage>
   }
 
   Future<void> _submit() async {
+    final owner = CredentialStorage.current?.userId;
     final title = _titleController.text.trim();
     if (title.isEmpty) {
       _setError('标题不能为空');
@@ -420,7 +432,7 @@ class _PostCreatePageState extends State<PostCreatePage>
       }
       return;
     }
-    if (!mounted) return;
+    if (!mounted || owner != CredentialStorage.current?.userId) return;
     setState(() => _submitting = false);
     HapticFeedback.mediumImpact();
     await DraftStorage.clearPostDraft();
@@ -626,6 +638,7 @@ class _PostCreatePageState extends State<PostCreatePage>
       return;
     }
     _exitPromptShowing = true;
+    final owner = CredentialStorage.current?.userId;
     final save = await showAppConfirmDialog(
       context,
       message: '是否暂存输入的内容于本地？下次进入发帖页时将自动恢复。',
@@ -633,7 +646,7 @@ class _PostCreatePageState extends State<PostCreatePage>
       confirmText: '暂存',
     );
     _exitPromptShowing = false;
-    if (!mounted) return;
+    if (!mounted || owner != CredentialStorage.current?.userId) return;
     if (save == null) return; // 点弹窗外部关闭 → 留在本页
     if (save) {
       await DraftStorage.savePostDraft(_draftToMap());
