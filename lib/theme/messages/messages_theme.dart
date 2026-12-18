@@ -1,32 +1,33 @@
 import 'package:flutter/material.dart';
 
-/// 消息主页按 360 dp 宽换算参考图间距。限制横屏、平板上的放大幅度，
-/// 只缩放布局尺寸，图标保持原大小，文字仍跟随系统字号。
+/// 只有铃铛偏移和入口横向分布随屏宽变化。行高是最小值，允许大字号撑开。
 class MessagesLayout {
-  final double _scale;
+  final double _width;
 
   MessagesLayout.of(BuildContext context)
-    : _scale = MediaQuery.sizeOf(context).width.clamp(320.0, 432.0) / 360;
+    : _width = MediaQuery.sizeOf(context).width;
 
-  double get headerHeight => (52 * _scale).clamp(48.0, double.infinity);
-  double get bellWidth => 50 * _scale;
-  double get actionWidth => (45.6 * _scale).clamp(44.0, double.infinity);
-  double get actionInset => 2 * _scale;
+  final double headerHeight = 48;
+  final double bellWidth = 50;
+  double get bellOffset => _width * 0.02;
+  final double actionWidth = 44;
+  final double actionInset = 2;
 
-  // 参考图宽 1216 px，标题和快捷入口中心相距 232 px，换算到 360 dp 约为 68.75 dp。
-  double get shortcutSize => 50 * _scale;
-  double get shortcutTop => 68.75 * _scale - (headerHeight + shortcutSize) / 2;
-  double get labelGap => 4 * _scale;
-  double get labelHeight => 20 * _scale;
-  double get shortcutBottom => 10 * _scale;
+  // 360 dp 宽时入口中心约为 x=79、180、281，距安全区顶部 90 dp。
+  double get shortcutSide => _width * 0.08;
+  final double shortcutSize = 48;
+  final double shortcutTop = 18;
+  final double labelGap = 3;
+  final double labelHeight = 20;
+  final double shortcutBottom = 10;
 
-  double get rowHeight => 73.75 * _scale;
-  double get horizontalPadding => 16 * _scale;
-  double get avatarSize => 41.5 * _scale;
-  double get avatarGap => 16 * _scale;
-  double get titleHeight => 22 * _scale;
-  double get previewHeight => 18 * _scale;
-  double get textGap => 4 * _scale;
+  final double rowHeight = 71;
+  final double horizontalPadding = 16;
+  final double avatarSize = 40;
+  final double avatarGap = 15;
+  final double titleHeight = 22;
+  final double previewHeight = 18;
+  final double textGap = 3;
 }
 
 /// 消息页图标样式和浅色、深色配色。
@@ -45,14 +46,29 @@ class MessagesTheme {
   static const Color headerBackgroundLight = backgroundLight;
   static const Color headerBackgroundDark = backgroundDark;
   static const double actionIconSize = 24;
+  static const tapOverlay = WidgetStatePropertyAll(Colors.transparent);
+  static const actionStyle = ButtonStyle(
+    overlayColor: tapOverlay,
+    splashFactory: NoSplash.splashFactory,
+  );
 
   static const shortcut = (
     // 三个按钮图标底板的圆角半径。
-    radius: 16.0,
+    radius: 12.0,
     // 底板中“回复”“公告”“审核”图标的尺寸。
     iconSize: 29.0,
     // “回复”“公告”“审核”文字的字号。
-    labelFontSize: 14.0,
+    labelFontSize: 13.6,
+  );
+
+  // 仅消息主页使用，消息请求详情仍沿用 DmTheme。
+  static const inbox = (
+    groupAvatarScale: 0.97,
+    titleLight: Color(0xFF18191C),
+    titleDark: Color(0xFFF5F5F5),
+    previewLight: Color(0xFF747474),
+    previewDark: Color(0xFFAAAAAA),
+    previewFontSize: 13.0,
   );
 
   static const unread = (
@@ -70,7 +86,7 @@ class MessagesTheme {
 
   static const palette = (
     // 三个按钮图标底板在浅色模式下的颜色。
-    shortcutBackgroundLight: Color(0xFFF5F6F7),
+    shortcutBackgroundLight: Color(0xFFF7F9F9),
     // 三个按钮图标底板在深色模式下的颜色。
     shortcutBackgroundDark: Color(0xFF222222),
     secondaryLight: Color(0xFF747474),

@@ -1,13 +1,14 @@
 import '../../services/messages/message_sync.service.dart';
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../debug/messages/dm_mock_chat_page.dart';
 import '../../debug/messages/dm_mock_data.dart';
 import '../../services/account/account_display.dart';
+import '../../services/account/session.service.dart';
 import '../../services/messages/dm.service.dart';
 import '../../services/messages/dm_inbox.service.dart';
 import '../../services/messages/dm_notification.service.dart';
@@ -16,6 +17,7 @@ import '../../theme/messages/dm_theme.dart';
 import '../../theme/messages/messages_theme.dart';
 import '../../widgets/app_app_bar.dart';
 import '../../widgets/app_bottom_sheet.dart';
+import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/messages/dm_conversation_tile.dart';
 import '../../widgets/messages/message_inbox_shortcuts.dart';
@@ -26,7 +28,14 @@ import 'system_inbox_page.dart';
 class MessagesPage extends StatefulWidget {
   final bool active;
   final DmService? api;
-  const MessagesPage({super.key, this.active = true, this.api});
+  @visibleForTesting
+  final bool? debugHasSession;
+  const MessagesPage({
+    super.key,
+    this.active = true,
+    this.api,
+    this.debugHasSession,
+  });
 
   @override
   State<MessagesPage> createState() => _MessagesPageState();
@@ -300,7 +309,13 @@ class _MessagesPageState extends State<MessagesPage>
     }
     if (_openingSystemInbox || (_busy && _api == null)) return;
     if (_api == null || _userId == null) {
-      await _login();
+      if (!(widget.debugHasSession ??
+          SessionService.instance.current != null)) {
+        await _login();
+      } else {
+        showAppToast(context, message: '消息仍在加载，请稍后重试');
+        if (!_busy) unawaited(_load(reset: true, silent: true));
+      }
       return;
     }
     final api = _api!;
@@ -371,14 +386,16 @@ class _MessagesPageState extends State<MessagesPage>
       MaterialPageRoute(
         builder: (context) => Scaffold(
           appBar: AppBar(title: const Text('消息请求')),
-          body: ListView.builder(
-            itemCount: requests.length,
-            itemBuilder: (context, i) => DmConversationTile(
-              conversation: requests[i],
-              isFirst: i == 0,
-              onTap: () => Navigator.pop(context, requests[i]),
-            ),
-          ),
+          body: requests.isEmpty
+              ? const Center(child: Text('暂无消息请求'))
+              : ListView.builder(
+                  itemCount: requests.length,
+                  itemBuilder: (context, i) => DmConversationTile(
+                    conversation: requests[i],
+                    isFirst: i == 0,
+                    onTap: () => Navigator.pop(context, requests[i]),
+                  ),
+                ),
         ),
       ),
     );
@@ -386,7 +403,17 @@ class _MessagesPageState extends State<MessagesPage>
   }
 
   Future<void> _clearUnread() async {
-    if (_mock) {
+    final accountEpoch = accountDisplayEpoch.value;
+    final mock = _mock;
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '一键已读',
+      message: '是否清除全部新消息提醒？',
+      confirmText: '清除',
+    );
+    if (!mounted || confirmed != true) return;
+    if (mock != _mock || accountEpoch != accountDisplayEpoch.value) return;
+    if (mock) {
       DmMockData.instance.markAllRead();
       if (mounted) showAppToast(context, message: '已清理未读消息');
       return;
@@ -456,25 +483,41 @@ class _MessagesPageState extends State<MessagesPage>
         ),
       );
     final visibleItems = all.where((c) => c['is_request'] != true).toList();
-    if (requests.isNotEmpty) {
-      visibleItems.add({
-        'id': -1,
-        'last_message': requests.first['last_message'],
+    final hasRequestContent = requests.isNotEmpty;
+    final groupFallback = _failed ? '消息加载失败，请点击更多后重试' : null;
+    final requestGroup = <String, dynamic>{
+      'id': -1,
+      'last_message': hasRequestContent
+          ? requests.first['last_message']
+          : {'content': groupFallback ?? '在这里查看陌生人发来的私信'},
+      'unread_count': requests.fold<int>(
+        0,
+        (n, c) => n + (c['unread_count'] as int? ?? 0),
+      ),
+      if (hasRequestContent && requests.first['updated_at'] != null)
         'updated_at': requests.first['updated_at'],
-        'unread_count': requests.fold<int>(
-          0,
-          (n, c) => n + (c['unread_count'] as int),
-        ),
+    };
+    final hasSecurityContent = !showMock && _security != null;
+    final securityGroup = <String, dynamic>{
+      'id': -2,
+      'last_message': hasSecurityContent
+          ? _security
+          : {'content': groupFallback ?? '在这里查看登录和账号安全提醒'},
+      'unread_count': hasSecurityContent
+          ? (_systemCounts['security'] as int? ?? 0)
+          : 0,
+    };
+    visibleItems
+      ..add(requestGroup)
+      ..add(securityGroup)
+      ..sort((a, b) {
+        if (!hasRequestContent && !hasSecurityContent) {
+          final aGroup = a['id'] == -1 || a['id'] == -2;
+          final bGroup = b['id'] == -1 || b['id'] == -2;
+          if (aGroup && bGroup) return a['id'] == -1 ? -1 : 1;
+        }
+        return MessageSyncService.order(a, b);
       });
-    }
-    if (_security != null && !showMock) {
-      visibleItems.add({
-        'id': -2,
-        'last_message': _security,
-        'unread_count': _systemCounts['security'] ?? 0,
-      });
-    }
-    visibleItems.sort(MessageSyncService.order);
     final systemCounts = showMock
         ? const <String, dynamic>{
             'reply': 3,
@@ -494,30 +537,35 @@ class _MessagesPageState extends State<MessagesPage>
       appBarHeight: layout.headerHeight,
       automaticallyImplyLeading: false,
       leading: SizedBox(
-        width: layout.bellWidth,
+        width: layout.bellWidth + 2 * layout.bellOffset,
         child: IconButton(
+          style: MessagesTheme.actionStyle,
           tooltip: _notificationsEnabled ? '消息通知已开启，打开系统设置' : '开启消息通知',
           onPressed: _openNotificationSettings,
           iconSize: MessagesTheme.notification.bellSize,
-          icon: _notificationsEnabled
-              ? Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Icon(
-                      Icons.notifications,
-                      color: messagesTheme.notificationBellOnColor,
-                    ),
-                    Icon(
-                      Icons.check,
-                      size: MessagesTheme.notification.checkSize,
-                      color: messagesTheme.notificationCheckColor,
-                    ),
-                  ],
-                )
-              : Icon(
-                  Icons.notifications_none,
-                  color: messagesTheme.notificationBellOffColor,
-                ),
+          // 加宽点击区域使中心右移；仅下移图案，保留顶栏完整触控高度。
+          icon: Transform.translate(
+            offset: Offset(0, layout.bellOffset),
+            child: _notificationsEnabled
+                ? Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(
+                        Icons.notifications,
+                        color: messagesTheme.notificationBellOnColor,
+                      ),
+                      Icon(
+                        Icons.check,
+                        size: MessagesTheme.notification.checkSize,
+                        color: messagesTheme.notificationCheckColor,
+                      ),
+                    ],
+                  )
+                : Icon(
+                    Icons.notifications_none,
+                    color: messagesTheme.notificationBellOffColor,
+                  ),
+          ),
         ),
       ),
       trailing: Row(
@@ -526,6 +574,7 @@ class _MessagesPageState extends State<MessagesPage>
           SizedBox(
             width: layout.actionWidth,
             child: IconButton(
+              style: MessagesTheme.actionStyle,
               tooltip: '一键清理未读',
               onPressed: _clearUnread,
               iconSize: MessagesTheme.actionIconSize,
@@ -535,6 +584,7 @@ class _MessagesPageState extends State<MessagesPage>
           SizedBox(
             width: layout.actionWidth,
             child: IconButton(
+              style: MessagesTheme.actionStyle,
               tooltip: '更多消息操作',
               onPressed: _showActions,
               iconSize: MessagesTheme.actionIconSize,
@@ -551,49 +601,18 @@ class _MessagesPageState extends State<MessagesPage>
             child: ListView.builder(
               padding: EdgeInsets.zero,
               physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: 1 + (visibleItems.isEmpty ? 1 : visibleItems.length),
+              itemCount: 1 + visibleItems.length,
               itemBuilder: (context, index) {
                 if (index == 0) {
                   return MessageInboxShortcuts(
                     counts: systemCounts,
                     showUnread: selfUserId != null,
-                    onOpen: _openingSystemInbox || (_busy && _api == null)
+                    onOpen:
+                        _openingSystemInbox ||
+                            (_busy && _api == null) ||
+                            _initializing
                         ? null
                         : _openSystemInbox,
-                  );
-                }
-                if (visibleItems.isEmpty) {
-                  if (!showMock && (_busy || _initializing)) {
-                    return const SizedBox.shrink();
-                  }
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.only(
-                        top: DmTheme.emptyTopPadding,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_failed ? '暂未获取到会话' : '还没有私信会话'),
-                          const SizedBox(height: DmTheme.emptyTextGap),
-                          if (selfUserId != null)
-                            FilledButton(
-                              onPressed: _create,
-                              child: const Text('发起私信'),
-                            ),
-                          if (_requiresLogin)
-                            TextButton(
-                              onPressed: _login,
-                              child: const Text('登录'),
-                            ),
-                          if (_failed)
-                            TextButton(
-                              onPressed: () => _load(reset: true),
-                              child: const Text('重试'),
-                            ),
-                        ],
-                      ),
-                    ),
                   );
                 }
                 final item = visibleItems[index - 1];

@@ -19,8 +19,7 @@ class MessageInboxShortcuts extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final layout = MessagesLayout.of(context);
-    // 两侧各留 1/12 屏宽，三等分后入口中心在屏宽的 2/9、1/2、7/9。
-    final side = MediaQuery.sizeOf(context).width / 12;
+    final side = layout.shortcutSide;
     final labelStyle = TextStyle(
       fontSize: MessagesTheme.shortcut.labelFontSize,
       height: layout.labelHeight / MessagesTheme.shortcut.labelFontSize,
@@ -64,6 +63,8 @@ class MessageInboxShortcuts extends StatelessWidget {
           ])
             Expanded(
               child: InkWell(
+                overlayColor: MessagesTheme.tapOverlay,
+                splashFactory: NoSplash.splashFactory,
                 borderRadius: BorderRadius.circular(12),
                 onTap: onOpen == null
                     ? null

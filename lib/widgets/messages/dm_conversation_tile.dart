@@ -86,21 +86,34 @@ class DmConversationTile extends StatelessWidget {
     final muted = entry == null && row.muted;
     final pinned = entry == null && row.pinned;
 
-    // 聚合入口沿用原 ListTile 的标题和副标题样式。
+    const inbox = MessagesTheme.inbox;
     final titleStyle = entry == null
         ? TextStyle(
             fontSize: DmTheme.summary.titleFontSize,
             fontWeight: FontWeight.w500,
             color: colors.common.onSurface,
           )
-        : theme.textTheme.bodyLarge!.copyWith(
-            color: theme.colorScheme.onSurface,
-          );
+        : theme.textTheme.bodyLarge!;
     final previewStyle = entry == null
         ? TextStyle(fontSize: DmTheme.summary.previewFontSize, color: secondary)
-        : theme.textTheme.bodyMedium!.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          );
+        : theme.textTheme.bodyMedium!;
+
+    final title = Text(
+      name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: layout == null
+          ? titleStyle
+          : titleStyle.copyWith(
+              color: dark ? inbox.titleDark : inbox.titleLight,
+              height: layout.titleHeight / titleStyle.fontSize!,
+            ),
+    );
+    final pin = Icon(
+      Icons.push_pin,
+      size: DmTheme.status.pinIconSize,
+      color: secondary,
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -112,6 +125,8 @@ class DmConversationTile extends StatelessWidget {
                 )
               : Colors.transparent,
           child: InkWell(
+            overlayColor: layout == null ? null : MessagesTheme.tapOverlay,
+            splashFactory: layout == null ? null : NoSplash.splashFactory,
             onTap: onTap,
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: minHeight),
@@ -128,9 +143,21 @@ class DmConversationTile extends StatelessWidget {
                       : CrossAxisAlignment.center,
                   children: [
                     if (entry != null)
-                      CircleAvatar(
-                        radius: avatarSize / 2,
-                        child: Icon(entry.icon),
+                      SizedBox.square(
+                        dimension: avatarSize,
+                        child: Center(
+                          child: CircleAvatar(
+                            radius: avatarSize * inbox.groupAvatarScale / 2,
+                            backgroundColor: Colors.white,
+                            child: Icon(
+                              entry.icon,
+                              size:
+                                  (theme.iconTheme.size ?? 24) *
+                                  inbox.groupAvatarScale,
+                              color: entry.badgeColor,
+                            ),
+                          ),
+                        ),
                       )
                     else
                       UserAvatar(
@@ -148,27 +175,22 @@ class DmConversationTile extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              if (pinned) ...[
-                                Icon(
-                                  Icons.push_pin,
-                                  size: DmTheme.status.pinIconSize,
-                                  color: secondary,
-                                ),
+                              if (pinned && layout == null) ...[
+                                pin,
                                 const SizedBox(width: DmTheme.pinIconGap),
                               ],
                               Expanded(
-                                child: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: layout == null
-                                      ? titleStyle
-                                      : titleStyle.copyWith(
-                                          height:
-                                              layout.titleHeight /
-                                              titleStyle.fontSize!,
-                                        ),
-                                ),
+                                child: pinned && layout != null
+                                    ? Row(
+                                        children: [
+                                          Flexible(child: title),
+                                          const SizedBox(
+                                            width: DmTheme.pinIconGap,
+                                          ),
+                                          pin,
+                                        ],
+                                      )
+                                    : title,
                               ),
                               if (pending) ...[
                                 const SizedBox(width: DmTheme.requestTagGap),
@@ -233,9 +255,13 @@ class DmConversationTile extends StatelessWidget {
                                       style: layout == null
                                           ? previewStyle
                                           : previewStyle.copyWith(
+                                              color: dark
+                                                  ? inbox.previewDark
+                                                  : inbox.previewLight,
+                                              fontSize: inbox.previewFontSize,
                                               height:
                                                   layout.previewHeight /
-                                                  previewStyle.fontSize!,
+                                                  inbox.previewFontSize,
                                             ),
                                     ),
                                   ),
