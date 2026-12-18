@@ -86,6 +86,24 @@ class _LayoutApi implements DmService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _GroupedApi extends _LayoutApi {
+  @override
+  Future<Map<String, dynamic>> request(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final data = await super.request(path, body: body);
+    final items = data['items'] as List;
+    items.first['pinned'] = false;
+    items.first['is_request'] = true;
+    data['security'] = {
+      'content': '登录提醒',
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    return data;
+  }
+}
+
 class _RetainedApi implements DmService {
   final refresh = Completer<Map<String, dynamic>>();
   int conversationCalls = 0;
@@ -200,6 +218,70 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final width in [360.0, 390.0]) {
+    testWidgets('消息主页按参考图对齐快捷入口、聚合行和私信 ($width)', (tester) async {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      DmNotificationService.debugPermissionStatus = () async => false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [AppColors.light]),
+          home: MessagesPage(api: _GroupedApi()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 原图 1216 px 宽，以标题中心为纵向基准，避开系统状态栏差异。
+      final title = tester.getCenter(find.text('消息'));
+      final scale = width / 1216;
+      void checkCenter(Finder finder, int x, int y) {
+        final center = tester.getCenter(finder);
+        expect(center.dx, closeTo(x * scale, 1), reason: '$finder 左右位置');
+        expect(
+          center.dy,
+          closeTo(title.dy + (y - 212) * scale, 1),
+          reason: '$finder 上下位置',
+        );
+      }
+
+      expect(title.dx, closeTo(width / 2, 1));
+      checkCenter(find.byIcon(Icons.notifications_none), 84, 212);
+      checkCenter(find.byIcon(Icons.done_all), 978, 212);
+      checkCenter(find.byIcon(Icons.more_vert), 1132, 212);
+      checkCenter(find.byIcon(Icons.chat_bubble_rounded), 270, 444);
+      checkCenter(find.byIcon(Icons.campaign_rounded), 608, 444);
+      checkCenter(find.byIcon(Icons.verified_user_rounded), 946, 444);
+      checkCenter(find.text('回复'), 270, 575);
+      checkCenter(find.text('公告'), 608, 575);
+      checkCenter(find.text('审核'), 946, 575);
+      checkCenter(find.byIcon(Icons.security), 124, 767);
+      checkCenter(find.byIcon(Icons.mark_email_unread_outlined), 124, 1016);
+      checkCenter(find.byType(UserAvatar).first, 124, 1265);
+      checkCenter(find.byType(UserAvatar).last, 124, 1514);
+      for (final label in ['账号安全', '登录提醒', '消息请求', '同桌', '好的，已经收到。']) {
+        expect(tester.getTopLeft(find.text(label)).dx, closeTo(248 * scale, 1));
+      }
+      final name = tester.getCenter(find.text('同桌'));
+      final preview = tester.getCenter(find.text('好的，已经收到。'));
+      expect(preview.dy - name.dy, closeTo(81 * scale, 1));
+      final time = tester.getRect(find.text('14分钟前'));
+      expect(time.right, closeTo(1159 * scale, 1));
+      expect(time.center.dy, closeTo(name.dy, 1));
+      final lines = find.byType(Divider);
+      expect(lines, findsNWidgets(4));
+      for (var i = 0; i < 4; i++) {
+        final line = tester.getRect(lines.at(i));
+        expect(line.left, closeTo(248 * scale, 1));
+        expect(
+          line.center.dy,
+          closeTo(title.dy + (891 + 249 * i - 212) * scale, 1),
+        );
+      }
+    });
+  }
+
   for (final dark in [false, true]) {
     testWidgets(
       'message layout fits a narrow screen with large text (${dark ? 'dark' : 'light'})',
@@ -240,11 +322,11 @@ void main() {
         final shortcutBottom = tester
             .getRect(find.byType(MessageInboxShortcuts))
             .bottom;
-        final avatarTop = tester.getRect(find.byType(UserAvatar).first).top;
-        expect(
-          avatarTop - shortcutBottom,
-          closeTo(MessagesTheme.conversationFirstTopPadding, 1),
-        );
+        final firstRow = tester.getRect(find.byType(DmConversationTile).first);
+        final avatar = tester.getRect(find.byType(UserAvatar).first);
+        // 320 dp 下参考图的头像上留白约 14 dp，放大文字后行高可以增加。
+        expect(avatar.top - shortcutBottom, greaterThanOrEqualTo(14));
+        expect(avatar.center.dy, closeTo(firstRow.center.dy, 1));
         final reply = tester.getCenter(find.text('回复'));
         final announcement = tester.getCenter(find.text('公告'));
         final moderation = tester.getCenter(find.text('审核'));

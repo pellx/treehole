@@ -17,14 +17,24 @@ class MessageInboxShortcuts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final colors = Theme.of(context).extension<AppColors>()!;
+    final theme = Theme.of(context);
+    final layout = MessagesLayout.of(context);
+    // 两侧各留 1/12 屏宽，三等分后入口中心在屏宽的 2/9、1/2、7/9。
+    final side = MediaQuery.sizeOf(context).width / 12;
+    final labelStyle = TextStyle(
+      fontSize: MessagesTheme.shortcut.labelFontSize,
+      height: layout.labelHeight / MessagesTheme.shortcut.labelFontSize,
+      color: theme.extension<AppColors>()!.common.onSurface,
+    );
+    final background = theme.brightness == Brightness.dark
+        ? MessagesTheme.palette.shortcutBackgroundDark
+        : MessagesTheme.palette.shortcutBackgroundLight;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        MessagesTheme.shortcutHorizontalPadding,
-        0,
-        MessagesTheme.shortcutHorizontalPadding,
-        MessagesTheme.shortcutBottomPadding,
+      padding: EdgeInsets.fromLTRB(
+        side,
+        layout.shortcutTop,
+        side,
+        layout.shortcutBottom,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -58,62 +68,49 @@ class MessageInboxShortcuts extends StatelessWidget {
                 onTap: onOpen == null
                     ? null
                     : () => onOpen!(category.$1, category.$3),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: MessagesTheme.shortcutItemVerticalPadding,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Badge(
-                        isLabelVisible:
-                            showUnread &&
-                            (counts[category.$1] as int? ?? 0) > 0,
-                        backgroundColor: MessagesTheme.unread.color,
-                        textColor: Colors.white,
-                        largeSize: MessagesTheme.unread.badgeSize,
-                        textStyle: TextStyle(
-                          fontSize: MessagesTheme.unread.badgeFontSize,
-                          fontFamily: Theme.of(
-                            context,
-                          ).textTheme.bodySmall?.fontFamily,
-                        ),
-                        label: Text(
-                          (counts[category.$1] as int? ?? 0) > 99
-                              ? '99+'
-                              : '${counts[category.$1] ?? 0}',
-                        ),
-                        child: Container(
-                          width: MessagesTheme.shortcut.size,
-                          height: MessagesTheme.shortcut.size,
-                          decoration: BoxDecoration(
-                            color: dark
-                                ? MessagesTheme.palette.shortcutBackgroundDark
-                                : MessagesTheme.palette.shortcutBackgroundLight,
-                            borderRadius: BorderRadius.circular(
-                              MessagesTheme.shortcut.radius,
-                            ),
-                          ),
-                          child: Icon(
-                            category.$4,
-                            size: MessagesTheme.shortcut.iconSize,
-                            color: category.$5,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Badge(
+                      isLabelVisible:
+                          showUnread && (counts[category.$1] as int? ?? 0) > 0,
+                      backgroundColor: MessagesTheme.unread.color,
+                      textColor: Colors.white,
+                      largeSize: MessagesTheme.unread.badgeSize,
+                      textStyle: TextStyle(
+                        fontSize: MessagesTheme.unread.badgeFontSize,
+                        fontFamily: theme.textTheme.bodySmall?.fontFamily,
+                      ),
+                      label: Text(
+                        (counts[category.$1] as int? ?? 0) > 99
+                            ? '99+'
+                            : '${counts[category.$1] ?? 0}',
+                      ),
+                      child: Container(
+                        width: layout.shortcutSize,
+                        height: layout.shortcutSize,
+                        decoration: BoxDecoration(
+                          color: background,
+                          borderRadius: BorderRadius.circular(
+                            MessagesTheme.shortcut.radius,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: MessagesTheme.shortcutLabelGap),
-                      Text(
-                        category.$2,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: MessagesTheme.shortcut.labelFontSize,
-                          color: colors.common.onSurface,
+                        child: Icon(
+                          category.$4,
+                          size: MessagesTheme.shortcut.iconSize,
+                          color: category.$5,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                    SizedBox(height: layout.labelGap),
+                    Text(
+                      category.$2,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: labelStyle,
+                    ),
+                  ],
                 ),
               ),
             ),

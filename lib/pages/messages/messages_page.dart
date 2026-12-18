@@ -443,9 +443,9 @@ class _MessagesPageState extends State<MessagesPage>
 
   @override
   Widget build(BuildContext context) {
-    final messagesTheme = MessagesTheme.forBrightness(
-      Theme.of(context).brightness,
-    );
+    final brightness = Theme.of(context).brightness;
+    final messagesTheme = MessagesTheme.forBrightness(brightness);
+    final layout = MessagesLayout.of(context);
     final showMock = _mock;
     final all = showMock ? DmMockData.instance.conversations : _items;
     final requests = all.where((c) => c['is_request'] == true).toList()
@@ -485,20 +485,16 @@ class _MessagesPageState extends State<MessagesPage>
     final selfUserId = showMock ? DmMockData.selfUserId : _userId;
     return AppScaffold(
       title: '消息',
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
+      backgroundColor: brightness == Brightness.dark
           ? MessagesTheme.backgroundDark
           : MessagesTheme.backgroundLight,
-      appBarBackgroundColor: Theme.of(context).brightness == Brightness.dark
+      appBarBackgroundColor: brightness == Brightness.dark
           ? MessagesTheme.headerBackgroundDark
           : MessagesTheme.headerBackgroundLight,
-      appBarHeight: MessagesTheme.header.height,
-      appBarTitleOffsetY: MessagesTheme.header.titleOffsetY,
+      appBarHeight: layout.headerHeight,
       automaticallyImplyLeading: false,
-      leading: Transform.translate(
-        offset: const Offset(
-          MessagesTheme.notificationBellOffsetX,
-          MessagesTheme.notificationBellOffsetY,
-        ),
+      leading: SizedBox(
+        width: layout.bellWidth,
         child: IconButton(
           tooltip: _notificationsEnabled ? '消息通知已开启，打开系统设置' : '开启消息通知',
           onPressed: _openNotificationSettings,
@@ -527,148 +523,110 @@ class _MessagesPageState extends State<MessagesPage>
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Transform.translate(
-            offset: const Offset(0, MessagesTheme.clearUnreadOffsetY),
+          SizedBox(
+            width: layout.actionWidth,
             child: IconButton(
               tooltip: '一键清理未读',
               onPressed: _clearUnread,
-              iconSize: MessagesTheme.header.actionIconSize,
+              iconSize: MessagesTheme.actionIconSize,
               icon: const Icon(Icons.done_all),
             ),
           ),
-          Transform.translate(
-            offset: const Offset(0, MessagesTheme.moreActionsOffsetY),
+          SizedBox(
+            width: layout.actionWidth,
             child: IconButton(
               tooltip: '更多消息操作',
               onPressed: _showActions,
-              iconSize: MessagesTheme.header.actionIconSize,
+              iconSize: MessagesTheme.actionIconSize,
               icon: const Icon(Icons.more_vert),
             ),
           ),
+          SizedBox(width: layout.actionInset),
         ],
       ),
       body: Stack(
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: Transform.translate(
-                  offset: Offset(
-                    0,
-                    MessagesTheme.shortcut.topPadding < 0
-                        ? MessagesTheme.shortcut.topPadding
-                        : 0,
-                  ),
-                  child: RefreshIndicator(
-                    onRefresh: () => _load(reset: true),
-                    child: ListView.builder(
-                      padding: EdgeInsets.only(
-                        top: MessagesTheme.shortcut.topPadding > 0
-                            ? MessagesTheme.shortcut.topPadding
-                            : 0,
+          RefreshIndicator(
+            onRefresh: () => _load(reset: true),
+            child: ListView.builder(
+              padding: EdgeInsets.zero,
+              physics: const AlwaysScrollableScrollPhysics(),
+              itemCount: 1 + (visibleItems.isEmpty ? 1 : visibleItems.length),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return MessageInboxShortcuts(
+                    counts: systemCounts,
+                    showUnread: selfUserId != null,
+                    onOpen: _openingSystemInbox || (_busy && _api == null)
+                        ? null
+                        : _openSystemInbox,
+                  );
+                }
+                if (visibleItems.isEmpty) {
+                  if (!showMock && (_busy || _initializing)) {
+                    return const SizedBox.shrink();
+                  }
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        top: DmTheme.emptyTopPadding,
                       ),
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      itemCount:
-                          1 + (visibleItems.isEmpty ? 1 : visibleItems.length),
-                      itemBuilder: (context, index) {
-                        if (index == 0) {
-                          return MessageInboxShortcuts(
-                            counts: systemCounts,
-                            showUnread: selfUserId != null,
-                            onOpen:
-                                _openingSystemInbox || (_busy && _api == null)
-                                ? null
-                                : _openSystemInbox,
-                          );
-                        }
-                        if (visibleItems.isEmpty) {
-                          if (!showMock && (_busy || _initializing)) {
-                            return const SizedBox.shrink();
-                          }
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.only(
-                                top: DmTheme.emptyTopPadding,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(_failed ? '暂未获取到会话' : '还没有私信会话'),
-                                  const SizedBox(height: DmTheme.emptyTextGap),
-                                  if (selfUserId != null)
-                                    FilledButton(
-                                      onPressed: _create,
-                                      child: const Text('发起私信'),
-                                    ),
-                                  if (_requiresLogin)
-                                    TextButton(
-                                      onPressed: _login,
-                                      child: const Text('登录'),
-                                    ),
-                                  if (_failed)
-                                    TextButton(
-                                      onPressed: () => _load(reset: true),
-                                      child: const Text('重试'),
-                                    ),
-                                ],
-                              ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_failed ? '暂未获取到会话' : '还没有私信会话'),
+                          const SizedBox(height: DmTheme.emptyTextGap),
+                          if (selfUserId != null)
+                            FilledButton(
+                              onPressed: _create,
+                              child: const Text('发起私信'),
                             ),
-                          );
-                        }
-                        final conversationIndex = index - 1;
-                        final item = visibleItems[conversationIndex];
-                        if ((item['id'] as int) < 0) {
-                          final request = item['id'] == -1;
-                          final count = item['unread_count'] as int;
-                          return ListTile(
-                            leading: CircleAvatar(
-                              child: Icon(
-                                request
-                                    ? Icons.mark_email_unread_outlined
-                                    : Icons.security,
-                              ),
+                          if (_requiresLogin)
+                            TextButton(
+                              onPressed: _login,
+                              child: const Text('登录'),
                             ),
-                            title: Text(request ? '消息请求' : '账号安全'),
-                            subtitle: Text(
-                              item['last_message']?['content'] ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          if (_failed)
+                            TextButton(
+                              onPressed: () => _load(reset: true),
+                              child: const Text('重试'),
                             ),
-                            trailing: count == 0
-                                ? null
-                                : Badge(
-                                    backgroundColor: request
-                                        ? Colors.orange
-                                        : Colors.red,
-                                    label: Text(count > 99 ? '99+' : '$count'),
-                                  ),
-                            onTap: () => request
-                                ? _requests(requests)
-                                : _openSystemInbox('security', '账号安全'),
-                          );
-                        }
-                        final gap = MessagesTheme.conversationFirstTopPadding;
-                        return Padding(
-                          padding: EdgeInsets.only(
-                            top: conversationIndex == 0 && gap > 0 ? gap : 0,
-                          ),
-                          child: Transform.translate(
-                            offset: Offset(0, gap < 0 ? gap : 0),
-                            child: DmConversationTile(
-                              conversation: item,
-                              isFirst: conversationIndex == 0,
-                              onTap: (showMock || _api != null)
-                                  ? () => _open(item)
-                                  : null,
-                            ),
-                          ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
+                  );
+                }
+                final item = visibleItems[index - 1];
+                final (group, onTap) = switch (item['id']) {
+                  -1 => (
+                    const (
+                      title: '消息请求',
+                      icon: Icons.mark_email_unread_outlined,
+                      badgeColor: Colors.orange,
+                    ),
+                    () => _requests(requests),
                   ),
-                ),
-              ),
-            ],
+                  -2 => (
+                    const (
+                      title: '账号安全',
+                      icon: Icons.security,
+                      badgeColor: Colors.red,
+                    ),
+                    () => _openSystemInbox('security', '账号安全'),
+                  ),
+                  _ => (
+                    null,
+                    (showMock || _api != null) ? () => _open(item) : null,
+                  ),
+                };
+                return DmConversationTile(
+                  conversation: item,
+                  inboxLayout: layout,
+                  group: group,
+                  onTap: onTap,
+                );
+              },
+            ),
           ),
           if (_openingSystemInbox)
             const Positioned.fill(

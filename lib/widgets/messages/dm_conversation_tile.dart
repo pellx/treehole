@@ -9,18 +9,22 @@ import '../account/user_avatar.dart';
 
 /// 会话行：头像、昵称、最近消息，右侧时间和未读标记。
 ///
-/// 所有尺寸都在 [DmTheme] 中调整，这里只负责取值与布局。
+/// 主页按 [MessagesLayout] 排列所有会话和聚合入口，请求详情沿用 [DmTheme]。
 class DmConversationTile extends StatelessWidget {
   final Map<String, dynamic> conversation;
   final VoidCallback? onTap;
   final bool isFirst;
+  final MessagesLayout? inboxLayout;
+  final ({String title, IconData icon, Color badgeColor})? group;
 
   const DmConversationTile({
     super.key,
     required this.conversation,
     this.onTap,
     this.isFirst = false,
-  });
+    this.inboxLayout,
+    this.group,
+  }) : assert(group == null || inboxLayout != null);
 
   String _time(String? raw) {
     final date = TimezoneService.parseServerDateTime(raw);
@@ -46,21 +50,57 @@ class DmConversationTile extends StatelessWidget {
     final secondary = dark
         ? MessagesTheme.palette.secondaryDark
         : MessagesTheme.palette.secondaryLight;
+    final layout = inboxLayout;
+    final entry = group;
+    final flushTop = layout == null && isFirst;
+    final horizontal =
+        layout?.horizontalPadding ?? DmTheme.conversation.horizontalPadding;
+    final avatarSize = layout?.avatarSize ?? DmTheme.avatar.size;
+    final avatarGap = layout?.avatarGap ?? DmTheme.avatar.gap;
+    // 主页行高包含分隔线，内部留白可随大字号自然增高。
+    final minHeight = layout != null
+        ? layout.rowHeight - DmTheme.divider.height
+        : flushTop
+        ? 0.0
+        : DmTheme.conversation.minHeight;
+    final vertical = layout == null
+        ? DmTheme.conversation.verticalPadding
+        : layout.textGap * 2;
+
     final row = Conversation(conversation);
     final displayName = row.displayName?.trim();
-    final name = displayName == null || displayName.isEmpty
-        ? '用户 #${row.peerId}'
-        : displayName;
+    final name =
+        entry?.title ??
+        (displayName == null || displayName.isEmpty
+            ? '用户 #${row.peerId}'
+            : displayName);
+    final pending = entry == null && row.status == 'pending';
     final content = row.lastContent?.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final status = row.status;
-    final pending = status == 'pending';
-    final requester = row.requester;
-    final stateText = content == null && pending ? '消息请求' : null;
-    final preview = stateText ?? content ?? '';
-    final time = !row.hasLastMessage ? '无历史消息' : _time(row.lastCreatedAt);
+    final preview = content ?? (pending ? '消息请求' : '');
+    final time = entry != null
+        ? ''
+        : !row.hasLastMessage
+        ? '无历史消息'
+        : _time(row.lastCreatedAt);
     final count = row.unreadCount;
-    final muted = row.muted;
-    final pinned = row.pinned;
+    final muted = entry == null && row.muted;
+    final pinned = entry == null && row.pinned;
+
+    // 聚合入口沿用原 ListTile 的标题和副标题样式。
+    final titleStyle = entry == null
+        ? TextStyle(
+            fontSize: DmTheme.summary.titleFontSize,
+            fontWeight: FontWeight.w500,
+            color: colors.common.onSurface,
+          )
+        : theme.textTheme.bodyLarge!.copyWith(
+            color: theme.colorScheme.onSurface,
+          );
+    final previewStyle = entry == null
+        ? TextStyle(fontSize: DmTheme.summary.previewFontSize, color: secondary)
+        : theme.textTheme.bodyMedium!.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -74,29 +114,33 @@ class DmConversationTile extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: isFirst ? 0 : DmTheme.conversation.minHeight,
-              ),
+              constraints: BoxConstraints(minHeight: minHeight),
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
-                  DmTheme.conversation.horizontalPadding,
-                  isFirst ? 0 : DmTheme.conversation.verticalPadding,
-                  DmTheme.conversation.horizontalPadding,
-                  DmTheme.conversation.verticalPadding,
+                  horizontal,
+                  flushTop ? 0 : vertical,
+                  horizontal,
+                  vertical,
                 ),
                 child: Row(
-                  crossAxisAlignment: isFirst
+                  crossAxisAlignment: flushTop
                       ? CrossAxisAlignment.start
                       : CrossAxisAlignment.center,
                   children: [
-                    UserAvatar(
-                      url: row.avatarUrl,
-                      // 仅消息模块测试数据会带 avatar_asset，正式数据为 null。
-                      assetPath: row.avatarAsset,
-                      radius: DmTheme.avatar.size / 2,
-                      backgroundColor: theme.colorScheme.surface,
-                    ),
-                    SizedBox(width: DmTheme.avatar.gap),
+                    if (entry != null)
+                      CircleAvatar(
+                        radius: avatarSize / 2,
+                        child: Icon(entry.icon),
+                      )
+                    else
+                      UserAvatar(
+                        url: row.avatarUrl,
+                        // 仅消息模块测试数据会带 avatar_asset，正式数据为 null。
+                        assetPath: row.avatarAsset,
+                        radius: avatarSize / 2,
+                        backgroundColor: theme.colorScheme.surface,
+                      ),
+                    SizedBox(width: avatarGap),
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -117,11 +161,13 @@ class DmConversationTile extends StatelessWidget {
                                   name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: DmTheme.summary.titleFontSize,
-                                    fontWeight: FontWeight.w500,
-                                    color: colors.common.onSurface,
-                                  ),
+                                  style: layout == null
+                                      ? titleStyle
+                                      : titleStyle.copyWith(
+                                          height:
+                                              layout.titleHeight /
+                                              titleStyle.fontSize!,
+                                        ),
                                 ),
                               ),
                               if (pending) ...[
@@ -165,10 +211,11 @@ class DmConversationTile extends StatelessWidget {
                                     ),
                                   ),
                                 ),
+                                if (layout != null) const SizedBox(width: 1),
                               ],
                             ],
                           ),
-                          const SizedBox(height: DmTheme.textGap),
+                          SizedBox(height: layout?.textGap ?? DmTheme.textGap),
                           Row(
                             children: [
                               Expanded(
@@ -183,11 +230,13 @@ class DmConversationTile extends StatelessWidget {
                                       maxLines: 1,
                                       softWrap: false,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize:
-                                            DmTheme.summary.previewFontSize,
-                                        color: secondary,
-                                      ),
+                                      style: layout == null
+                                          ? previewStyle
+                                          : previewStyle.copyWith(
+                                              height:
+                                                  layout.previewHeight /
+                                                  previewStyle.fontSize!,
+                                            ),
                                     ),
                                   ),
                                 ),
@@ -207,9 +256,11 @@ class DmConversationTile extends StatelessWidget {
                                   child: Badge(
                                     smallSize: MessagesTheme.unread.dotSize,
                                     largeSize: MessagesTheme.unread.badgeSize,
-                                    backgroundColor: pending && !requester
-                                        ? Colors.orange
-                                        : MessagesTheme.unread.color,
+                                    backgroundColor:
+                                        entry?.badgeColor ??
+                                        (pending && !row.requester
+                                            ? Colors.orange
+                                            : MessagesTheme.unread.color),
                                     textColor: Colors.white,
                                     textStyle: TextStyle(
                                       fontFamily:
@@ -235,7 +286,7 @@ class DmConversationTile extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: EdgeInsets.only(left: DmTheme.dividerIndent),
+          padding: EdgeInsets.only(left: horizontal + avatarSize + avatarGap),
           child: Divider(
             height: DmTheme.divider.height,
             thickness: DmTheme.divider.thickness,

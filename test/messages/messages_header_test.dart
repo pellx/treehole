@@ -40,6 +40,10 @@ void main() {
   testWidgets(
     'messages root has only title, clear unread and reply-style actions sheet',
     (tester) async {
+      tester.view.physicalSize = const Size(320, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       DmNotificationService.debugPermissionStatus = () async => false;
       DmNotificationService.debugOpenSettings = () async {};
       await tester.pumpWidget(
@@ -51,7 +55,9 @@ void main() {
       expect(find.text('消息'), findsOneWidget);
       final header = tester.widget<AppAppBar>(find.byType(AppAppBar));
       expect(header.backgroundColor, MessagesTheme.headerBackgroundLight);
-      expect(header.height, MessagesTheme.header.height);
+      final bar = tester.getRect(find.byType(AppAppBar));
+      expect(bar.height, greaterThanOrEqualTo(kMinInteractiveDimension));
+      expect(tester.getCenter(find.text('消息')).dy, closeTo(bar.center.dy, 1));
       expect(find.byIcon(Icons.done_all), findsOneWidget);
       expect(find.byIcon(Icons.cleaning_services_outlined), findsNothing);
       expect(find.byIcon(Icons.more_vert), findsOneWidget);
