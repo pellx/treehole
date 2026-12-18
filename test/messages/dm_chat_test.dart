@@ -66,7 +66,7 @@ class FakeDmApi implements DmService {
       'id': 1,
       'seq': 1,
       'sender_id': 1,
-      'content': body['content'],
+      'content': body['content']['text'],
       'created_at': '2026-09-28T00:00:00Z',
     };
     history.add(result);
@@ -244,6 +244,88 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final edited in [false, true]) {
+    testWidgets('发出后响应丢失，历史确认时仅清除原草稿，已编辑=$edited', (tester) async {
+      final api = FakeDmApi();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [AppColors.light]),
+          home: DmChatPage(api: api, conversationId: 8, peerId: 2, userId: 1),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '已送达');
+      await tester.tap(find.text('发送'));
+      await tester.pumpAndSettle();
+      if (edited) await tester.enterText(find.byType(TextField), '保留草稿');
+      api.history.add({
+        'client_message_id': api.sends.single['client_message_id'],
+        'id': 1,
+        'seq': 1,
+        'sender_id': 1,
+        'content': '已送达',
+        'created_at': '2026-09-28T00:00:00Z',
+      });
+      await tester.tap(find.byTooltip('刷新私信'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        edited ? '保留草稿' : '',
+      );
+      expect(find.text('已送达'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+    });
+  }
+
+  for (final quote in [false, true]) {
+    testWidgets('点击失败气泡重试复用整条发送请求，引用=$quote', (tester) async {
+      final api = FakeDmApi();
+      if (quote) {
+        api.history.add({
+          'id': 8,
+          'seq': 8,
+          'sender_id': 2,
+          'content': '原消息',
+          'created_at': '2026-09-28T00:00:00Z',
+        });
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: const [AppColors.light]),
+          home: DmChatPage(api: api, conversationId: 8, peerId: 2, userId: 1),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (quote) {
+        await tester.longPress(find.text('原消息'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('引用回复'));
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(find.byType(TextField), '网络超时');
+      await tester.tap(find.text('发送'));
+      await tester.pumpAndSettle();
+      expect(api.sends.single['reply_to_seq'], quote ? 8 : null);
+      if (quote) {
+        tester.widget<InputChip>(find.byType(InputChip)).onDeleted!();
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '另一条草稿');
+      }
+      await tester.tap(find.byIcon(Icons.error_outline));
+      await tester.pumpAndSettle();
+      expect(api.sends, hasLength(2));
+      expect(api.sends.last, equals(api.sends.first));
+      expect(find.byIcon(Icons.error_outline), findsNothing);
+      expect(find.text('网络超时'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        quote ? '另一条草稿' : '',
+      );
+      await tester.pump(const Duration(seconds: 3));
+    });
+  }
+
   testWidgets(
     'failed send preserves draft and UUID; retry renders one bubble',
     (tester) async {

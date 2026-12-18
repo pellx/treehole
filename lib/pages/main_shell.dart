@@ -1,3 +1,4 @@
+import '../services/messages/push.service.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -27,28 +28,44 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(PushService.start());
+      unawaited(DmInboxService.refresh());
+    }
+  }
+
   StreamSubscription? _dmSubscription;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     DmNotificationService.onOpenMessages = () {
       if (!mounted) return;
       Navigator.of(context).popUntil((route) => route.isFirst);
       setState(() => _currentIndex = 2);
       DmInboxService.refresh();
     };
+    unawaited(PushService.start());
     unawaited(DmNotificationService.initialize().catchError((_) {}));
-    RealtimeService.instance.connectionLabel.addListener(_connectionChanged);
+    CredentialStorage.owner.addListener(DmInboxService.reset);
     accountDisplayEpoch.addListener(_accountChanged);
     _dmSubscription = RealtimeService.instance.dmEvents.listen((event) {
+      if (event.sessionId != CredentialStorage.current?.id) return;
       DmInboxService.refresh();
       if (event.notify &&
+          (!PushService.ready ||
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed) &&
           event.conversationId != null &&
           !(DmInboxService.visibleConversationId == event.conversationId &&
               WidgetsBinding.instance.lifecycleState ==
                   AppLifecycleState.resumed)) {
-        unawaited(DmNotificationService.show(event.sessionId, event.conversationId!));
+        unawaited(
+          DmNotificationService.show(event.sessionId, event.conversationId!),
+        );
         if (mounted &&
             _currentIndex != 2 &&
             WidgetsBinding.instance.lifecycleState ==
@@ -67,7 +84,9 @@ class _MainShellState extends State<MainShell> {
   Future<void> _remindNotificationPermission() async {
     if (!DmNotificationService.supportsNotifications) return;
     try {
-      if (!await DmNotificationService.consumeStartupReminder() || !mounted) return;
+      if (!await DmNotificationService.consumeStartupReminder() || !mounted) {
+        return;
+      }
       final enabled = await DmNotificationService.permissionEnabled();
       if (!mounted || enabled == true) return;
       final confirmed = await showAppConfirmDialog(
@@ -86,41 +105,18 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  void _connectionChanged() {
-    if (RealtimeService.instance.connectionLabel.value != '未连接') return;
-    // 只有登录态真正消失（退出登录或会话被清除）时才清空未读与系统通知。
-    // 网络抖动导致短暂断线时保留已确认的未读数，恢复连接后由 refresh 校正，
-    // 否则用户会看到角标和通知凭空消失。
-    unawaited(
-      CredentialStorage.getSessionId().then((id) {
-        if (id != null) return;
-        DmInboxService.unread.value = 0;
-        DmInboxService.hasUnread.value = false;
-        unawaited(DmNotificationService.clear());
-      }).catchError((_) {}),
-    );
-  }
-
-  /// 退出登录或被踢下线后账号展示会刷新：此时按登录态清空角标或重新拉取，
-  /// 避免 MainShell 一直显示上一个账号的未读数。
   void _accountChanged() {
-    unawaited(
-      CredentialStorage.getSessionId().then((id) async {
-        if (id == null) {
-          DmInboxService.reset();
-          await DmNotificationService.clear();
-        } else {
-          await DmInboxService.refresh();
-        }
-      }).catchError((_) {}),
-    );
+    if (CredentialStorage.current == null) return;
+    unawaited(PushService.start());
+    unawaited(DmInboxService.refresh());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _dmSubscription?.cancel();
     AppTabRequest.pending.removeListener(_onTabRequested);
-    RealtimeService.instance.connectionLabel.removeListener(_connectionChanged);
+    CredentialStorage.owner.removeListener(DmInboxService.reset);
     accountDisplayEpoch.removeListener(_accountChanged);
     DmNotificationService.onOpenMessages = null;
     super.dispose();
@@ -174,7 +170,10 @@ class _MainShellState extends State<MainShell> {
     return Scaffold(
       body: IndexedStack(index: _currentIndex, children: pages),
       bottomNavigationBar: AnimatedBuilder(
-        animation: Listenable.merge([DmInboxService.unread, DmInboxService.hasUnread]),
+        animation: Listenable.merge([
+          DmInboxService.unread,
+          DmInboxService.hasUnread,
+        ]),
         builder: (context, _) => AppBottomNav(
           unreadCount: DmInboxService.unread.value,
           hasUnread: DmInboxService.hasUnread.value,

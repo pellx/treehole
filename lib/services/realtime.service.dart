@@ -1,3 +1,4 @@
+import 'messages/message_sync.service.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -129,6 +130,19 @@ class RealtimeService {
   }
 
   io.Socket? _socket;
+  final _typing =
+      StreamController<({int id, int session, bool typing})>.broadcast();
+  Stream<({int id, int session, bool typing})> get typingEvents =>
+      _typing.stream;
+  void typing(int session, int id, bool typing) {
+    if (session == _connectedSessionId && isConnected && id > 0) {
+      _socket?.emit('messages.typing', {
+        'conversation_id': id,
+        'typing': typing,
+      });
+    }
+  }
+
   int? _connectedSessionId;
   String? _connectedSecret;
   bool _handlersBound = false;
@@ -197,6 +211,18 @@ class RealtimeService {
       debugPrint('[Realtime] error: $err');
     });
 
+    socket.on('messages.typing', (data) {
+      if (_connectedSessionId == boundSessionId &&
+          data is Map &&
+          data['conversation_id'] is int &&
+          data['typing'] is bool) {
+        _typing.add((
+          id: data['conversation_id'] as int,
+          session: boundSessionId,
+          typing: data['typing'] as bool,
+        ));
+      }
+    });
     socket.on('session.ready', (_) {
       if (_connectedSessionId != boundSessionId) return;
       _dmEvents.add((
@@ -206,6 +232,7 @@ class RealtimeService {
       ));
     });
     socket.on('system.changed', (_) {
+      MessageSyncService.invalidate();
       if (_connectedSessionId != boundSessionId) return;
       _dmEvents.add((
         sessionId: boundSessionId,
@@ -214,6 +241,7 @@ class RealtimeService {
       ));
     });
     socket.on('dm.changed', (data) {
+      MessageSyncService.invalidate();
       if (_connectedSessionId != boundSessionId || data is! Map) return;
       final id = data['conversation_id'];
       if (id is! int) return;

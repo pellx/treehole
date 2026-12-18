@@ -63,7 +63,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
     final text = _input.text.trim();
     final conversation = _store.conversationOf(widget.conversationId);
     if (text.isEmpty || _sending || conversation == null) return;
-    if (conversation['status'] != 'accepted') return;
+    if (conversation['can_send'] != true) return;
     setState(() => _sending = true);
     _input.clear();
     final message = _store.sendMessage(widget.conversationId, text);
@@ -167,81 +167,12 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
     );
   }
 
-  Widget _banner(Map<String, dynamic> conversation) {
-    final colors = Theme.of(context).colorScheme;
-    final status = conversation['status'] as String?;
-    final isRequester = conversation['is_requester'] == true;
-    final rejected = status == 'rejected';
-    final text = isRequester
-        ? (rejected ? '对方已拒绝你的私信请求，24 小时后可再次申请' : '已发送私信请求，等待对方接受')
-        : (rejected ? '你已拒绝该私信请求' : '对方请求与你私信，接受后才能互发消息');
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(
-        DmTheme.bannerHorizontalMargin,
-        0,
-        DmTheme.bannerHorizontalMargin,
-        DmTheme.bannerBottomMargin,
-      ),
-      padding: const EdgeInsets.all(DmTheme.bannerPadding),
-      decoration: BoxDecoration(
-        color: colors.primary.withValues(alpha: DmTheme.banner.backgroundAlpha),
-        borderRadius: BorderRadius.circular(DmTheme.banner.radius),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            text,
-            style: TextStyle(
-              color: colors.onSurface,
-              fontSize: DmTheme.banner.textFontSize,
-            ),
-          ),
-          if (status == 'pending' && !isRequester) ...[
-            const SizedBox(height: DmTheme.bannerActionTopGap),
-            Row(
-              children: [
-                SizedBox(
-                  height: DmTheme.banner.buttonMinHeight,
-                  child: OutlinedButton(
-                    onPressed: () {
-                      _store.reject(widget.conversationId);
-                      showAppToast(context, message: '已拒绝私信请求');
-                    },
-                    child: const Text(
-                      '拒绝',
-                      style: TextStyle(
-                        fontSize: DmTheme.bannerButtonFontSize,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: DmTheme.bannerButtonGap),
-                SizedBox(
-                  height: DmTheme.banner.buttonMinHeight,
-                  child: FilledButton(
-                    onPressed: () {
-                      _store.accept(widget.conversationId);
-                      showAppToast(context, message: '已接受私信请求');
-                    },
-                    child: const Text(
-                      '同意',
-                      style: TextStyle(
-                        fontSize: DmTheme.bannerButtonFontSize,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
+  Widget _banner(Map<String, dynamic> conversation) => Padding(
+    padding: const EdgeInsets.all(12),
+    child: Text(
+      conversation['is_request'] == true ? '回复后将转为正常会话' : '对方回复前最多发送 3 条消息',
+    ),
+  );
   Widget _composer() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -291,7 +222,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
     }
     final peer = conversation['peer'] as Map?;
     final name = (peer?['user_display_id'] as String?) ?? '用户';
-    final status = conversation['status'] as String? ?? 'accepted';
+    final status = conversation['status'] as String? ?? 'active';
     final all = _store.messagesOf(widget.conversationId);
     final start = all.length > _visible ? all.length - _visible : 0;
     final shown = all.sublist(start).reversed.toList();
@@ -316,9 +247,7 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                   : ListView.builder(
                       controller: _scroll,
                       reverse: true,
-                      padding: const EdgeInsets.all(
-                        DmTheme.messageListPadding,
-                      ),
+                      padding: const EdgeInsets.all(DmTheme.messageListPadding),
                       itemCount: shown.length + (start > 0 ? 1 : 0),
                       itemBuilder: (context, index) {
                         if (index == shown.length) {
@@ -337,8 +266,8 @@ class _DmMockChatPageState extends State<DmMockChatPage> {
                       },
                     ),
             ),
-            if (status != 'accepted') _banner(conversation),
-            if (status == 'accepted') _composer(),
+            if (status != 'active') _banner(conversation),
+            if (conversation['can_send'] == true) _composer(),
           ],
         ),
       ),

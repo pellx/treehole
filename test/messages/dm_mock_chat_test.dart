@@ -32,14 +32,14 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
-  testWidgets('待接受的请求显示提示条与同意/拒绝，且没有输入框', (tester) async {
+  testWidgets('消息请求可直接回复', (tester) async {
     await tester.pumpWidget(_wrap(const DmMockChatPage(conversationId: 101)));
     await tester.pumpAndSettle();
 
-    expect(find.text('对方请求与你私信，接受后才能互发消息'), findsOneWidget);
-    expect(find.text('同意'), findsOneWidget);
-    expect(find.text('拒绝'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
+    expect(find.text('回复后将转为正常会话'), findsOneWidget);
+    expect(find.text('同意'), findsNothing);
+    expect(find.text('拒绝'), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
   });
 
   testWidgets('空会话显示打招呼文案', (tester) async {

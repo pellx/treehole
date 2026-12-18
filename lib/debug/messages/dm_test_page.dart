@@ -9,7 +9,7 @@ import 'dm_mock_chat_page.dart';
 /// 消息模块测试控制台（设置 → 数据与调试 → 消息模块测试）。
 ///
 /// 打开后会用一组内存假数据填充消息页，覆盖私信的 10 种状态；
-/// 这里的按钮可以模拟「对方发消息 / 发送请求 / 接受 / 拒绝 / 发送失败」等事件，
+/// 这里的按钮可以模拟「对方发消息 / 发送请求 / 回复 / 发送失败」等事件，
 /// 用来检查前端在各种状态下的显示与交互，完全不碰真实账号和后端。
 class DmTestPage extends StatefulWidget {
   const DmTestPage({super.key});
@@ -98,7 +98,7 @@ class _DmTestPageState extends State<DmTestPage> {
                 _action(
                   icon: Icons.person_add_alt,
                   title: '陌生人来请求私信',
-                  subtitle: '新增一条 0 消息、待接受的请求会话',
+                  subtitle: '新增一条 收到首条消息的请求会话',
                   onTap: () {
                     _store.spawnStrangerRequest();
                     _toast('已模拟：新的陌生人请求');
@@ -106,20 +106,11 @@ class _DmTestPageState extends State<DmTestPage> {
                 ),
                 _action(
                   icon: Icons.check_circle_outline,
-                  title: '对方接受了我的请求',
-                  subtitle: '把「沈七」从等待接受变成可以聊天',
+                  title: '对方回复了我的私信',
+                  subtitle: '把「沈七」从等待回复变成可以聊天',
                   onTap: () {
-                    _store.peerAccepts(110);
-                    _toast('已模拟：沈七接受了请求');
-                  },
-                ),
-                _action(
-                  icon: Icons.block_outlined,
-                  title: '对方拒绝了我的请求',
-                  subtitle: '把「沈七」变成已拒绝，观察 24 小时冷却文案',
-                  onTap: () {
-                    _store.peerRejects(110);
-                    _toast('已模拟：沈七拒绝了请求');
+                    _store.incomingMessage(conversationId: 110);
+                    _toast('已模拟：沈七回复了私信');
                   },
                 ),
                 _action(
@@ -245,14 +236,14 @@ class _Scenario {
 }
 
 const List<_Scenario> _scenarios = [
-  _Scenario(101, '林夕', '待接受（对方发起）', '会话行有「请求」标签与同意/拒绝按钮'),
-  _Scenario(102, '阿 ken', '陌生请求，0 条消息', '点进去只有提示条，没有输入框'),
+  _Scenario(101, '林夕', '消息请求', '回复后转为正常会话'),
+  _Scenario(102, '阿 ken', '陌生请求，0 条消息', '可以直接回复'),
   _Scenario(103, '苏晚', '已接受但没聊过', '空会话文案「还没有消息，打个招呼吧」'),
   _Scenario(104, '阿哲', '有历史，部分未读', '12 条历史、3 条未读，刚来的新消息'),
   _Scenario(105, '豆豆', '置顶 + 免打扰 + 未读', '置顶底色、免打扰图标、红点角标'),
   _Scenario(106, '橘子…', '超长昵称 + 99+ 未读', '昵称与摘要省略号、99+ 角标'),
   _Scenario(107, '老白', '长文本压力', '2000 字、换行、表情、连续多发'),
-  _Scenario(108, '陈默', '我发起被拒绝', '「对方已拒绝你的私信请求」'),
-  _Scenario(109, '木木', '我拒绝了对方', '「你已拒绝该私信请求」'),
-  _Scenario(110, '沈七', '我发起等待接受', '等待提示，可用上方按钮模拟对方接受/拒绝'),
+  _Scenario(108, '陈默', '我发起的请求', '对方暂未回复'),
+  _Scenario(109, '木木', '收到的请求', '我暂未回复'),
+  _Scenario(110, '沈七', '我发起等待回复', '等待提示，可用上方按钮模拟对方回复'),
 ];

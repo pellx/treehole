@@ -1,3 +1,4 @@
+import 'credential.storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 
@@ -16,7 +17,29 @@ abstract final class PostStorage {
   static final Set<int> _hiddenPosts = {};
   static final Set<int> _hiddenComments = {};
   static bool _ready = false;
-  static bool isPostHidden(int id) => _hiddenPosts.contains(id);
+  static final _excluded = <int>{};
+  static final _masked = <int, String>{};
+  static int? _viewer;
+  static bool isPostHidden(int id) =>
+      _hiddenPosts.contains(id) ||
+      (_viewer == CredentialStorage.current?.userId && _excluded.contains(id));
+  static void viewerVisibility(Set<int> excluded, Map<int, String> masked) {
+    final viewer = CredentialStorage.current?.userId;
+    if (viewer == _viewer &&
+        setEquals(_excluded, excluded) &&
+        mapEquals(_masked, masked)) {
+      return;
+    }
+    _viewer = viewer;
+    _excluded
+      ..clear()
+      ..addAll(excluded);
+    _masked
+      ..clear()
+      ..addAll(masked);
+    visibilityRevision.value++;
+  }
+
   static bool isCommentHidden(int id) => _hiddenComments.contains(id);
   static List<int> getCachedCommentIds() =>
       _ready ? _commentBox.keys.whereType<int>().toList() : [];
@@ -220,11 +243,26 @@ abstract final class PostStorage {
     final raw = _commentBox.get(id);
     if (raw == null) return null;
     final map = Map<String, dynamic>.from(raw as Map);
+    final label = _viewer == CredentialStorage.current?.userId
+        ? _masked[id]
+        : null;
+    if (label != null) {
+      return Comment(
+        id: id,
+        postId: map['post_id'] as int,
+        content: label,
+        createdAt: map['created_at'] as String? ?? '',
+      );
+    }
     return Comment.fromJson(map);
   }
 
   static Future<void> saveComment(Comment comment) async {
-    if (isCommentHidden(comment.id) || isPostHidden(comment.postId)) return;
+    if (comment.blocked ||
+        isCommentHidden(comment.id) ||
+        isPostHidden(comment.postId)) {
+      return;
+    }
     await _commentBox.put(comment.id, <String, dynamic>{
       'id': comment.id,
       'post_id': comment.postId,

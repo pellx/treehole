@@ -19,9 +19,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('林夕'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('消息请求'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('消息请求'), findsOneWidget);
+    await tester.tap(find.text('消息请求'));
+    await tester.pumpAndSettle();
     expect(find.text('林夕'), findsOneWidget);
-    expect(find.text('苏晚'), findsOneWidget);
-    // 首页的「请求」标签（待接受会话）。
-    expect(find.text('请求'), findsWidgets);
+    expect(find.text('同意'), findsNothing);
   });
 }

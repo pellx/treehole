@@ -13,7 +13,10 @@ class DmNotificationService {
   static Future<void>? _initializing;
   static final _versions = <int, int>{};
   static int _epoch = 0;
+  static Future<void> _clearing = Future.value();
   static VoidCallback? onOpenMessages;
+  @visibleForTesting
+  static Future<void> Function()? debugCancelAll;
   @visibleForTesting
   static Future<bool?> Function()? debugPermissionStatus;
   @visibleForTesting
@@ -62,10 +65,19 @@ class DmNotificationService {
           requestSoundPermission: false,
         ),
       ),
-      onDidReceiveNotificationResponse: (_) => onOpenMessages?.call(),
+      onDidReceiveNotificationResponse: handleResponse,
     );
     final launch = await _plugin.getNotificationAppLaunchDetails();
-    if (launch?.didNotificationLaunchApp == true) onOpenMessages?.call();
+    if (launch?.didNotificationLaunchApp == true) {
+      handleResponse(launch?.notificationResponse);
+    }
+  }
+
+  // 冷启动与运行时点击都要核对会话，旧版无归属的通知不再触发跳转。
+  static void handleResponse(NotificationResponse? response) {
+    final id = CredentialStorage.current?.id;
+    if (id == null || response?.payload != 'dm:$id') return;
+    onOpenMessages?.call();
   }
 
   static bool get supportsNotifications => _supported;
@@ -92,20 +104,24 @@ class DmNotificationService {
   }
 
   static Future<bool> show(int sessionId, int conversationId) async {
-    if (!_supported) return false;
+    if (!_supported || CredentialStorage.current?.id != sessionId) return false;
     final version = (_versions[conversationId] ?? 0) + 1;
     _versions[conversationId] = version;
     final epoch = _epoch;
     DmService? api;
     try {
       await initialize();
-      if (await CredentialStorage.getSessionId() != sessionId) return false;
+      if (epoch != _epoch || CredentialStorage.current?.id != sessionId) {
+        return false;
+      }
       api = await DmService.open();
       if (api.sessionId != sessionId) return false;
       final data = await api.unread(conversationId);
+      // 等待旧账号的 cancelAll 完成后再展示新通知。
+      await _clearing;
       if (epoch != _epoch ||
           _versions[conversationId] != version ||
-          await CredentialStorage.getSessionId() != sessionId) {
+          CredentialStorage.current?.id != sessionId) {
         return false;
       }
       final count = data['unread_count'] as int;
@@ -131,6 +147,7 @@ class DmNotificationService {
             presentSound: true,
           ),
         ),
+        payload: 'dm:$sessionId',
       );
       return true;
     } catch (_) {
@@ -143,19 +160,26 @@ class DmNotificationService {
   static Future<void> cancel(int conversationId) async {
     _versions[conversationId] = (_versions[conversationId] ?? 0) + 1;
     if (!_supported) return;
+    final epoch = _epoch;
     try {
       await initialize();
+      if (epoch != _epoch) return;
       await _plugin.cancel(conversationId & 0x7fffffff);
     } catch (_) {}
   }
 
-  static Future<void> clear() async {
+  static Future<void> clear() {
     _epoch++;
     _versions.clear();
-    if (!_supported) return;
-    try {
-      await initialize();
-      await _plugin.cancelAll();
-    } catch (_) {}
+    return _clearing = _clearing.then((_) async {
+      try {
+        if (debugCancelAll != null) {
+          await debugCancelAll!();
+        } else if (_supported) {
+          await initialize();
+          await _plugin.cancelAll();
+        }
+      } catch (_) {}
+    });
   }
 }

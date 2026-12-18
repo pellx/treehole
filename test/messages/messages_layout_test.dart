@@ -161,15 +161,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('后台预载的会话'), findsOneWidget);
     expect(api.conversationCalls, 1);
-    expect(
-      api.systemPaths,
-      containsAll([
-        '?category=reply',
-        '?category=announcement',
-        '?category=moderation',
-      ]),
-    );
-
+    expect(api.systemPaths, ['summary']);
     active.value = true;
     await tester.pump();
     await tester.pump();

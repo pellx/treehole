@@ -1,3 +1,4 @@
+import '../../services/messages/message_sync.service.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -36,8 +37,6 @@ class _MessagesPageState extends State<MessagesPage>
   DmService? _api;
   final List<Map<String, dynamic>> _items = [];
   int? _userId;
-  int? _next;
-  int _nextPinned = 0;
   Map<String, dynamic> _systemCounts = {};
   int _generation = 0;
   bool _busy = false;
@@ -57,13 +56,7 @@ class _MessagesPageState extends State<MessagesPage>
     setState(() {});
   }
 
-  Future<void> _prefetchSystemInboxes(DmService api) async {
-    await Future.wait([
-      for (final category in ['reply', 'announcement', 'moderation'])
-        api.inbox(category).then((_) {}, onError: (Object _) {}),
-    ]);
-  }
-
+  Map<String, dynamic>? _security;
   Future<void> _refreshNotificationPermission() async {
     try {
       final enabled = await DmNotificationService.permissionEnabled();
@@ -115,9 +108,8 @@ class _MessagesPageState extends State<MessagesPage>
       _busy = false;
       _initializing = true;
       _items.clear();
+      _security = null;
       _userId = null;
-      _next = null;
-      _nextPinned = 0;
       _systemCounts = {};
       _refreshPending = false;
     });
@@ -179,9 +171,8 @@ class _MessagesPageState extends State<MessagesPage>
                   ..addAll(
                     (cached['items'] as List).cast<Map<String, dynamic>>(),
                   );
+                _security = cached['security'] as Map<String, dynamic>?;
                 _userId = cached['user_id'] as int?;
-                _next = cached['next_before_id'] as int?;
-                _nextPinned = cached['next_before_pinned'] as int? ?? 0;
                 _systemCounts =
                     summary?['counts'] as Map<String, dynamic>? ?? {};
               });
@@ -192,8 +183,8 @@ class _MessagesPageState extends State<MessagesPage>
         } else {
           setState(() {
             _items.clear();
+            _security = null;
             _userId = null;
-            _next = null;
             _systemCounts = {};
           });
         }
@@ -205,29 +196,34 @@ class _MessagesPageState extends State<MessagesPage>
         if (cachedAccount != api.accountKey) {
           setState(() {
             _items.clear();
+            _security = null;
             _userId = null;
-            _next = null;
             _systemCounts = {};
           });
         }
         _api = api;
-        unawaited(_prefetchSystemInboxes(api));
       }
       if (!mounted || generation != _generation || _api == null) return;
       final api = _api!;
-      final data = await api.conversations(reset ? null : _next, _nextPinned);
+      final data = await api.conversations();
       if (!mounted || generation != _generation) return;
-      final summary = await api.summary();
+      final summary = data['counts'] != null ? data : await api.summary();
       if (!mounted || generation != _generation) return;
       setState(() {
         _items.clear();
+        _security = null;
         _userId = data['user_id'] as int;
         _items.addAll((data['items'] as List).cast<Map<String, dynamic>>());
-        _next = data['next_before_id'] as int?;
-        _nextPinned = data['next_before_pinned'] as int? ?? 0;
+        _security = data['security'] as Map<String, dynamic>?;
         _systemCounts = summary['counts'] as Map<String, dynamic>;
       });
-      if (widget.active) unawaited(DmInboxService.refresh());
+      if (widget.active && data['counts'] != null) {
+        final count = data['unread_count'] as int?;
+        if (count != null) {
+          DmInboxService.unread.value = count;
+          DmInboxService.hasUnread.value = count > 0;
+        }
+      }
     } catch (error) {
       if (mounted && generation == _generation) {
         setState(() {
@@ -235,6 +231,7 @@ class _MessagesPageState extends State<MessagesPage>
           _requiresLogin = error is DmException && error.requiresLogin;
           if (_requiresLogin) {
             _items.clear();
+            _security = null;
             _userId = null;
             _systemCounts = {};
           }
@@ -365,43 +362,27 @@ class _MessagesPageState extends State<MessagesPage>
       if (mounted) setState(() => _busy = false);
     }
     if (mounted && conversation != null) {
-      if (conversation['status'] == 'pending' &&
-          conversation['is_requester'] == true) {
-        showAppToast(context, message: '已发送私信请求，等待对方接受');
-      }
       await _open(conversation);
     }
   }
 
-  /// 处理陌生人私信请求：接受后双方可正常发送，拒绝进入 24 小时冷却。
-  Future<void> _respond(Map<String, dynamic> item, bool accept) async {
-    if (_mock) {
-      if (accept) {
-        DmMockData.instance.accept(item['id'] as int);
-      } else {
-        DmMockData.instance.reject(item['id'] as int);
-      }
-      if (!mounted) return;
-      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
-      return;
-    }
-    if (_busy || _api == null) return;
-    setState(() => _busy = true);
-    try {
-      final data = await _api!.respond(item['id'] as int, accept);
-      if (!mounted) return;
-      final conversation = data['conversation'];
-      setState(() {
-        if (conversation is Map<String, dynamic>) item.addAll(conversation);
-      });
-      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
-      unawaited(DmInboxService.refresh());
-    } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-    if (mounted && widget.active) await _load(reset: true, silent: true);
+  Future<void> _requests(List<Map<String, dynamic>> requests) async {
+    final target = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: const Text('消息请求')),
+          body: ListView.builder(
+            itemCount: requests.length,
+            itemBuilder: (context, i) => DmConversationTile(
+              conversation: requests[i],
+              isFirst: i == 0,
+              onTap: () => Navigator.pop(context, requests[i]),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted && target != null) await _open(target);
   }
 
   Future<void> _clearUnread() async {
@@ -466,7 +447,34 @@ class _MessagesPageState extends State<MessagesPage>
       Theme.of(context).brightness,
     );
     final showMock = _mock;
-    final visibleItems = showMock ? DmMockData.instance.conversations : _items;
+    final all = showMock ? DmMockData.instance.conversations : _items;
+    final requests = all.where((c) => c['is_request'] == true).toList()
+      ..sort(
+        (a, b) => MessageSyncService.order(
+          {...a, 'pinned': false},
+          {...b, 'pinned': false},
+        ),
+      );
+    final visibleItems = all.where((c) => c['is_request'] != true).toList();
+    if (requests.isNotEmpty) {
+      visibleItems.add({
+        'id': -1,
+        'last_message': requests.first['last_message'],
+        'updated_at': requests.first['updated_at'],
+        'unread_count': requests.fold<int>(
+          0,
+          (n, c) => n + (c['unread_count'] as int),
+        ),
+      });
+    }
+    if (_security != null && !showMock) {
+      visibleItems.add({
+        'id': -2,
+        'last_message': _security,
+        'unread_count': _systemCounts['security'] ?? 0,
+      });
+    }
+    visibleItems.sort(MessageSyncService.order);
     final systemCounts = showMock
         ? const <String, dynamic>{
             'reply': 3,
@@ -561,11 +569,7 @@ class _MessagesPageState extends State<MessagesPage>
                       ),
                       physics: const AlwaysScrollableScrollPhysics(),
                       itemCount:
-                          1 +
-                          (visibleItems.isEmpty
-                              ? 1
-                              : visibleItems.length +
-                                    (!showMock && _next != null ? 1 : 0)),
+                          1 + (visibleItems.isEmpty ? 1 : visibleItems.length),
                       itemBuilder: (context, index) {
                         if (index == 0) {
                           return MessageInboxShortcuts(
@@ -590,9 +594,7 @@ class _MessagesPageState extends State<MessagesPage>
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(_failed ? '暂未获取到会话' : '还没有私信会话'),
-                                  const SizedBox(
-                                    height: DmTheme.emptyTextGap,
-                                  ),
+                                  const SizedBox(height: DmTheme.emptyTextGap),
                                   if (selfUserId != null)
                                     FilledButton(
                                       onPressed: _create,
@@ -614,25 +616,38 @@ class _MessagesPageState extends State<MessagesPage>
                           );
                         }
                         final conversationIndex = index - 1;
-                        if (!showMock &&
-                            conversationIndex == visibleItems.length) {
-                          return TextButton(
-                            onPressed: _busy ? null : () => _load(),
-                            child: const Text(
-                              '加载更多会话',
-                              style: TextStyle(
-                                fontSize: DmTheme.loadMoreFontSize,
+                        final item = visibleItems[conversationIndex];
+                        if ((item['id'] as int) < 0) {
+                          final request = item['id'] == -1;
+                          final count = item['unread_count'] as int;
+                          return ListTile(
+                            leading: CircleAvatar(
+                              child: Icon(
+                                request
+                                    ? Icons.mark_email_unread_outlined
+                                    : Icons.security,
                               ),
                             ),
+                            title: Text(request ? '消息请求' : '账号安全'),
+                            subtitle: Text(
+                              item['last_message']?['content'] ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: count == 0
+                                ? null
+                                : Badge(
+                                    backgroundColor: request
+                                        ? Colors.orange
+                                        : Colors.red,
+                                    label: Text(count > 99 ? '99+' : '$count'),
+                                  ),
+                            onTap: () => request
+                                ? _requests(requests)
+                                : _openSystemInbox('security', '账号安全'),
                           );
                         }
-                        final item = visibleItems[conversationIndex];
-                        final canRespond =
-                            item['status'] == 'pending' &&
-                            item['is_requester'] != true &&
-                            (showMock || _api != null);
-                        final gap =
-                            MessagesTheme.conversationFirstTopPadding;
+                        final gap = MessagesTheme.conversationFirstTopPadding;
                         return Padding(
                           padding: EdgeInsets.only(
                             top: conversationIndex == 0 && gap > 0 ? gap : 0,
@@ -644,12 +659,6 @@ class _MessagesPageState extends State<MessagesPage>
                               isFirst: conversationIndex == 0,
                               onTap: (showMock || _api != null)
                                   ? () => _open(item)
-                                  : null,
-                              onAccept: canRespond
-                                  ? () => _respond(item, true)
-                                  : null,
-                              onReject: canRespond
-                                  ? () => _respond(item, false)
                                   : null,
                             ),
                           ),

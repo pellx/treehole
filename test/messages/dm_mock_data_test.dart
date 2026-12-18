@@ -20,10 +20,8 @@ void main() {
       containsAll(<String>[
         'pending/false',
         'pending/true',
-        'accepted/true',
-        'accepted/false',
-        'rejected/true',
-        'rejected/false',
+        'active/true',
+        'active/false',
       ]),
     );
 
@@ -46,26 +44,19 @@ void main() {
     );
   });
 
-  test('接受 / 拒绝请求会改变会话状态', () {
-    store.accept(101);
-    expect(store.conversationOf(101)!['status'], 'accepted');
-    expect(store.conversationOf(101)!['can_send'], isTrue);
-
-    store.reject(102);
-    expect(store.conversationOf(102)!['status'], 'rejected');
-    expect(store.conversationOf(102)!['can_send'], isFalse);
+  test('回复后转为正常会话', () {
+    final m = store.sendMessage(101, '你好');
+    store.completeSend(101, m['id'] as int);
+    expect(store.conversationOf(101)!['status'], 'active');
+    expect(store.conversationOf(101)!['is_request'], false);
   });
-
   test('对方发来新消息会增加未读并更新摘要', () {
     final before = store.conversationOf(104)!['unread_count'] as int;
     store.incomingMessage(conversationId: 104);
     final after = store.conversationOf(104)!;
     expect(after['unread_count'], before + 1);
     expect((after['last_message'] as Map)['content'], isNotEmpty);
-    expect(
-      store.messagesOf(104).last['sender_id'],
-      after['peer_user_id'],
-    );
+    expect(store.messagesOf(104).last['sender_id'], after['peer_user_id']);
   });
 
   test('发送消息先进入发送中，失败后可重试成功', () {

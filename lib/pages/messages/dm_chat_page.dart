@@ -1,3 +1,13 @@
+import '../../services/post/post.service.dart';
+import '../../api/posts/posts.api.dart';
+import '../../models/post/post.model.dart';
+import '../../widgets/post/post_card.dart';
+import '../../storage/credential.storage.dart';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:math' as math;
+import 'package:file_picker/file_picker.dart';
+import '../../api/core/api_client.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -42,12 +52,17 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
         .map((m) => m['client_message_id'])
         .whereType<String>()
         .toSet();
-    _localMessages.removeWhere(
-      (m) => acknowledged.contains(m['client_message_id']),
-    );
+    _localMessages.removeWhere((m) {
+      if (!acknowledged.contains(m['client_message_id'])) return false;
+      // 发送响应丢失后，历史中同一 UUID 也能确认送达。
+      if (_matchesDraft(DmMessage(m))) {
+        _input.clear();
+        _reply = null;
+      }
+      return true;
+    });
   }
 
-  int? _next;
   bool _busy = false;
   bool _sending = false;
   bool _loaded = false;
@@ -57,11 +72,40 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
   bool _pinned = false;
   bool _blocked = false;
   bool _canSend = true;
-  // 陌生人私信请求状态：pending 时双方都不能发送，需接收方接受。
-  String _status = 'accepted';
-  bool _isRequester = false;
-  bool _responding = false;
+  late int _id = widget.conversationId;
+  String _status = 'active';
+  int? _remaining;
+  int? _reply;
+  Timer? _typingExpiry;
+  Timer? _typingStop;
+  bool _typing = false;
+  DateTime? _lastTyped;
+  StreamSubscription? _typingSub;
+  void _typed(String text) {
+    if (_status != 'active' || !_canSend) return;
+    final now = DateTime.now();
+    if (text.isEmpty) {
+      _stopTyping();
+      return;
+    }
+    if (_lastTyped == null || now.difference(_lastTyped!).inSeconds >= 3) {
+      RealtimeService.instance.typing(widget.api.sessionId, _id, true);
+      _lastTyped = now;
+    }
+    _typingStop?.cancel();
+    _typingStop = Timer(const Duration(seconds: 3), _stopTyping);
+  }
+
+  void _stopTyping() {
+    _typingStop?.cancel();
+    if (_lastTyped != null) {
+      RealtimeService.instance.typing(widget.api.sessionId, _id, false);
+    }
+    _lastTyped = null;
+  }
+
   Timer? _banExpiry;
+  DateTime? _banDeadline;
   Map<String, dynamic>? _peerProfile;
   Map<String, dynamic>? _selfProfile;
   void _applyDetails(Map<String, dynamic> data) {
@@ -69,18 +113,22 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     _pinned = data['pinned'] == true;
     _blocked = data['blocked'] == true;
     _canSend = data['can_send'] != false;
-    _status = data['status']?.toString() ?? 'accepted';
-    _isRequester = data['is_requester'] == true;
-    _banExpiry?.cancel();
-    final until = DateTime.tryParse(data['banned_until']?.toString() ?? '');
-    if (data['send_disabled'] == true &&
-        data['permanent'] != true &&
-        until != null) {
-      final delay = until.difference(DateTime.now());
-      if (!delay.isNegative) {
-        _banExpiry = Timer(delay + const Duration(seconds: 1), () {
-          if (mounted) _load(silent: true);
-        });
+    _status = data['status']?.toString() ?? 'active';
+    _remaining = data['remaining'] as int?;
+    final until = data['send_disabled'] == true && data['permanent'] != true
+        ? DateTime.tryParse(data['banned_until']?.toString() ?? '')
+        : null;
+    // 每个截止时间只安排一次复核，迟到的旧快照不能取消或反复触发它。
+    if (until != _banDeadline) {
+      _banDeadline = until;
+      _banExpiry?.cancel();
+      if (until != null) {
+        final delay = until.difference(DateTime.now());
+        _banExpiry = Timer(
+          (delay.isNegative ? Duration.zero : delay) +
+              const Duration(seconds: 1),
+          _refreshLive,
+        );
       }
     }
     _peerProfile = data['peer'] as Map<String, dynamic>?;
@@ -98,20 +146,19 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
       final ok = await showAppConfirmDialog(
         context,
         title: '加入黑名单',
-        message: '加入后双方将无法继续发送私信，历史消息保留。',
+        message: '双方将无法私信或查看彼此的非匿名帖子，非匿名回复会被遮挡。匿名内容和历史私信保留。',
         confirmText: '加入黑名单',
       );
       if (ok != true || !mounted) return;
     }
     setState(() => _busy = true);
     try {
-      final data = await widget.api.preferences(
-        widget.conversationId,
-        field,
-        value,
-      );
+      final data = await widget.api.preferences(_id, field, value);
       if (!mounted) return;
       setState(() => _applyDetails(data));
+      if (field == 'blocked') {
+        unawaited(PostService.syncCachedVisibility().catchError((_) {}));
+      }
       showAppToast(
         context,
         message: field == 'pinned'
@@ -128,38 +175,37 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 接受 / 拒绝对方发来的私信请求。
-  Future<void> _respondRequest(bool accept) async {
-    if (_responding || _busy) return;
-    setState(() => _responding = true);
-    try {
-      await widget.api.respond(widget.conversationId, accept);
-      if (!mounted) return;
-      showAppToast(context, message: accept ? '已接受私信请求' : '已拒绝私信请求');
-    } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
-    } finally {
-      if (mounted) setState(() => _responding = false);
-    }
-    await _load(silent: true);
-    unawaited(DmInboxService.refresh());
-  }
-
   bool _refreshPending = false;
   StreamSubscription? _realtimeSubscription;
-  String? _pendingKey;
-  String? _pendingText;
 
   @override
   void initState() {
     super.initState();
-    DmInboxService.visibleConversationId = widget.conversationId;
+    if (_id == 0) {
+      _status = 'pending';
+      _remaining = 3;
+      _loaded = true;
+    }
+    _typingSub = RealtimeService.instance.typingEvents.listen((event) {
+      if (!mounted ||
+          event.session != widget.api.sessionId ||
+          event.id != _id ||
+          _status != 'active') {
+        return;
+      }
+      _typingExpiry?.cancel();
+      setState(() => _typing = event.typing);
+      _typingExpiry = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _typing = false);
+      });
+    });
+
+    DmInboxService.visibleConversationId = _id;
     _scroll.addListener(_markVisibleRead);
     WidgetsBinding.instance.addObserver(this);
     _realtimeSubscription = RealtimeService.instance.dmEvents.listen((event) {
       if (event.sessionId != widget.api.sessionId) return;
-      if (event.conversationId == null ||
-          event.conversationId == widget.conversationId) {
+      if (event.conversationId == null || event.conversationId == _id) {
         _refreshLive();
       }
     });
@@ -200,11 +246,11 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     _reading = true;
     var saved = false;
     try {
-      await widget.api.markRead(widget.conversationId, seq);
+      await widget.api.markRead(_id, seq);
       if (seq > _lastRead) _lastRead = seq;
       saved = true;
       unawaited(DmInboxService.refresh());
-      unawaited(DmNotificationService.cancel(widget.conversationId));
+      unawaited(DmNotificationService.cancel(_id));
     } catch (_) {
       // Reconnect or the next visible refresh retries the cursor.
     } finally {
@@ -233,13 +279,14 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     _load(silent: true);
   }
 
-  Future<void> _load({bool older = false, bool silent = false}) async {
+  Future<void> _load({bool silent = false}) async {
+    if (_id == 0) return;
     if (_busy || _sending) return;
     setState(() => _busy = true);
     try {
       if (!_loaded) {
         try {
-          final cached = await widget.api.cachedHistory(widget.conversationId);
+          final cached = await widget.api.cachedHistory(_id);
           if (mounted && cached != null && cached['user_id'] == widget.userId) {
             setState(() {
               _messages
@@ -247,7 +294,6 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                 ..addAll(
                   (cached['items'] as List).cast<Map<String, dynamic>>(),
                 );
-              _next = cached['next_before_seq'] as int?;
               _lastRead = cached['last_read_seq'] as int? ?? 0;
               _applyDetails(cached);
               _loaded = true;
@@ -255,25 +301,17 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
           }
         } catch (_) {}
       }
-      final result = await widget.api.history(
-        widget.conversationId,
-        older ? _next : null,
-      );
+      final result = await widget.api.history(_id);
       if (result['user_id'] != widget.userId) {
         throw const DmException('账号已变化，请返回消息页');
       }
       if (!mounted) return;
       setState(() {
-        if (!older) _messages.clear();
-        final known = _messages.map((m) => m['id']).toSet();
-        _messages.addAll(
-          (result['items'] as List).cast<Map<String, dynamic>>().where(
-            (m) => !known.contains(m['id']),
-          ),
-        );
+        _messages
+          ..clear()
+          ..addAll((result['items'] as List).cast<Map<String, dynamic>>());
         _messages.sort((a, b) => (b['seq'] as int).compareTo(a['seq'] as int));
         _reconcileLocal();
-        _next = result['next_before_seq'] as int?;
         final acknowledged = result['last_read_seq'] as int? ?? 0;
         if (acknowledged > _lastRead) _lastRead = acknowledged;
         _applyDetails(result);
@@ -295,23 +333,27 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _send() async {
+  bool _matchesDraft(DmMessage item) =>
+      item.content == _input.text.trim() && item.replyToSeq == _reply;
+
+  Future<void> _send({DmMessage? retry}) async {
     if (_busy || _sending) return;
     if (!_canSend) {
       showAppToast(context, message: '当前无法向该用户发送私信');
       return;
     }
-    final text = _input.text.trim();
+    final text = retry?.content ?? _input.text.trim();
     if (text.isEmpty || text.length > 2000) {
       showAppToast(context, message: '请输入 1–2000 字的消息');
       return;
     }
-    // A failed request keeps its UUID so a retry cannot insert the same message twice.
-    if (_pendingText != text) {
-      _pendingText = text;
-      _pendingKey = const Uuid().v4();
-    }
-    final key = _pendingKey!;
+    // 点击失败气泡与直接重发同一草稿共用原请求。其他草稿和引用保持不变。
+    final useDraft = retry == null || _matchesDraft(retry);
+    final reply = retry == null ? _reply : retry.replyToSeq;
+    final previous =
+        retry ??
+        _localMessages.map(DmMessage.new).where(_matchesDraft).firstOrNull;
+    final key = previous?.clientMessageId ?? const Uuid().v4();
     setState(() {
       _sending = true;
       _localMessages.removeWhere((m) => m['client_message_id'] == key);
@@ -319,29 +361,31 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
         'client_message_id': key,
         'sender_id': widget.userId,
         'content': text,
+        if (reply != null) 'reply_to_seq': reply,
         'created_at': DateTime.now().toIso8601String(),
         'local_status': 'pending',
       });
-      _input.clear();
+      if (useDraft) _input.clear();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
     });
     try {
-      final message = await widget.api.sendText(
-        widget.conversationId,
-        text,
-        key,
-      );
+      final message = await widget.api.sendText(_id, text, key, reply: reply);
       if (!mounted) return;
       setState(() {
         _localMessages.removeWhere((m) => m['client_message_id'] == key);
         _messages.removeWhere((m) => m['id'] == message['id']);
         _messages.add(message);
         _messages.sort((a, b) => (b['seq'] as int).compareTo(a['seq'] as int));
-        _input.clear();
-        _pendingKey = null;
-        _pendingText = null;
+        if (_id == 0) {
+          _id = message['conversation_id'] as int;
+          DmInboxService.visibleConversationId = _id;
+        }
+        if (useDraft) {
+          _stopTyping();
+          if (_reply == reply) _reply = null;
+        }
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _refreshPending = true;
@@ -357,7 +401,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                 item['local_error'] = error.toString();
               }
             }
-            _input.text = text;
+            if (useDraft) _input.text = text;
           }
         });
         // A lost response may hide an already committed send; reconcile with server history.
@@ -385,10 +429,13 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopTyping();
+    _typingExpiry?.cancel();
+    _typingSub?.cancel();
     _banExpiry?.cancel();
     _realtimeSubscription?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    if (DmInboxService.visibleConversationId == widget.conversationId) {
+    if (DmInboxService.visibleConversationId == _id) {
       DmInboxService.visibleConversationId = null;
     }
     _input.dispose();
@@ -396,70 +443,188 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// 未接受状态下的提示条：接收方可同意/拒绝，发起方只看到等待提示。
-  /// 尺寸、透明度与按钮高度见 [DmTheme] 的 banner* 参数。
-  Widget _requestBanner() {
-    final colors = Theme.of(context).colorScheme;
-    final rejected = _status == 'rejected';
-    final text = _isRequester
-        ? (rejected ? '对方已拒绝你的私信请求，24 小时后可再次申请' : '已发送私信请求，等待对方接受')
-        : (rejected ? '你已拒绝该私信请求' : '对方请求与你私信，接受后才能互发消息');
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(
-        DmTheme.bannerHorizontalMargin,
-        0,
-        DmTheme.bannerHorizontalMargin,
-        DmTheme.bannerBottomMargin,
-      ),
-      padding: const EdgeInsets.all(DmTheme.bannerPadding),
-      decoration: BoxDecoration(
-        color: colors.primary.withValues(alpha: DmTheme.banner.backgroundAlpha),
-        borderRadius: BorderRadius.circular(DmTheme.banner.radius),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            text,
-            style: TextStyle(
-              color: colors.onSurface,
-              fontSize: DmTheme.banner.textFontSize,
-            ),
+  Future<void> _openPost(int id) async {
+    final session = widget.api.sessionId;
+    try {
+      final data = await PostsApi.post(id);
+      if (!mounted || CredentialStorage.current?.id != session) return;
+      if (data['hidden'] == true || data['id'] != id) {
+        throw const DmException('帖子不可用');
+      }
+      final post = Post.fromJson(data);
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('分享的帖子')),
+            body: ListView(children: [PostCard(post: post)]),
           ),
-          if (_status == 'pending' && !_isRequester) ...[
-            const SizedBox(height: DmTheme.bannerActionTopGap),
-            Row(
-              children: [
-                SizedBox(
-                  height: DmTheme.banner.buttonMinHeight,
-                  child: OutlinedButton(
-                    onPressed: _responding
-                        ? null
-                        : () => _respondRequest(false),
-                    child: const Text(
-                      '拒绝',
-                      style: TextStyle(fontSize: DmTheme.bannerButtonFontSize),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: DmTheme.bannerButtonGap),
-                SizedBox(
-                  height: DmTheme.banner.buttonMinHeight,
-                  child: FilledButton(
-                    onPressed: _responding ? null : () => _respondRequest(true),
-                    child: const Text(
-                      '同意',
-                      style: TextStyle(fontSize: DmTheme.bannerButtonFontSize),
-                    ),
-                  ),
-                ),
-              ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        showAppToast(context, message: '帖子不可用');
+      }
+    }
+  }
+
+  Future<void> _action(String action, {int? seq}) async {
+    try {
+      if (action == 'clear' || action == 'hide') {
+        if (await showAppConfirmDialog(
+                  context,
+                  title: action == 'clear' ? '清空本地聊天记录' : '删除会话',
+                  message: '仅影响当前设备，云端记录保留。',
+                  confirmText: '确定',
+                ) !=
+                true ||
+            !mounted) {
+          return;
+        }
+      }
+      if (action == 'recall') {
+        await widget.api.request(
+          'conversations/$_id/messages/$seq/recall',
+          body: {},
+        );
+      } else if (['clear', 'hide', 'restore', 'delete'].contains(action)) {
+        await widget.api.localAction(_id, action, seq: seq);
+        if (!mounted) return;
+        if (action != 'hide') {
+          final snapshot = await widget.api.cachedHistory(_id);
+          if (!mounted) return;
+          if (snapshot != null) {
+            setState(() {
+              _messages
+                ..clear()
+                ..addAll(
+                  (snapshot['items'] as List).cast<Map<String, dynamic>>(),
+                );
+              _reply = null;
+            });
+            return;
+          }
+        }
+        if (action == 'hide') {
+          if (mounted) Navigator.pop(context);
+          return;
+        }
+      } else {
+        await _changePreference(action);
+        return;
+      }
+      if (mounted) await _load();
+    } catch (error) {
+      if (mounted) showAppToast(context, message: error.toString());
+    }
+  }
+
+  Future<void> _actions(Map<String, dynamic> m) async {
+    if (m['seq'] == null) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (m['recalled_at'] == null && _canSend)
+              ListTile(
+                title: const Text('引用回复'),
+                onTap: () => Navigator.pop(ctx, 'reply'),
+              ),
+            if (m['sender_id'] == widget.userId && m['recalled_at'] == null)
+              ListTile(
+                title: const Text('撤回'),
+                onTap: () => Navigator.pop(ctx, 'recall'),
+              ),
+            ListTile(
+              title: const Text('仅从本机删除'),
+              onTap: () => Navigator.pop(ctx, 'delete'),
             ),
           ],
-        ],
+        ),
       ),
     );
+    if (choice == null || !mounted) return;
+    if (choice == 'reply') {
+      setState(() => _reply = m['seq'] as int);
+      return;
+    }
+    await _action(choice, seq: m['seq'] as int);
+  }
+
+  Future<void> _attachment() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_status == 'active')
+              ListTile(
+                title: const Text('图片'),
+                onTap: () => Navigator.pop(ctx, 'image'),
+              ),
+            ListTile(
+              title: const Text('分享帖子'),
+              onTap: () => Navigator.pop(ctx, 'post'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    setState(() => _sending = true);
+    try {
+      Map<String, dynamic> content;
+      if (action == 'image') {
+        final result = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['jpg', 'jpeg', 'png'],
+        );
+        final path = result?.files.single.path;
+        if (path == null || !mounted) return;
+        final data = await ApiClient.upload(
+          '/messages/v1/images',
+          File(path),
+          sessionId: widget.api.sessionId,
+        );
+        content = {'image_id': data['id']};
+      } else {
+        final post = await showDialog<int>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('分享帖子'),
+            content: TextField(
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(hintText: '输入帖子 ID 后确认'),
+              onSubmitted: (value) => Navigator.pop(ctx, int.tryParse(value)),
+            ),
+          ),
+        );
+        if (post == null || !mounted) return;
+        content = {'post_id': post};
+      }
+      final sent = await widget.api.sendMessage(
+        _id,
+        action,
+        content,
+        const Uuid().v4(),
+        reply: _reply,
+      );
+      if (!mounted) return;
+      _id = sent['conversation_id'] as int;
+      DmInboxService.visibleConversationId = _id;
+      _reply = null;
+      _refreshPending = true;
+    } catch (error) {
+      if (mounted) showAppToast(context, message: error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _sending = false);
+        _drainRefresh();
+      }
+    }
   }
 
   @override
@@ -467,7 +632,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     final colors = Theme.of(context).colorScheme;
     final visibleMessages = [..._localMessages, ..._messages];
     return AppScaffold(
-      title: '用户 #${widget.peerId}',
+      title: _typing ? '对方正在输入…' : '用户 #${widget.peerId}',
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -478,9 +643,12 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
           ),
           PopupMenuButton<String>(
             tooltip: '聊天设置',
-            enabled: _loaded && !_busy && !_sending,
-            onSelected: _changePreference,
+            enabled: _id > 0 && _loaded && !_busy && !_sending,
+            onSelected: _action,
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'restore', child: Text('拉取全部云端聊天记录')),
+              const PopupMenuItem(value: 'clear', child: Text('清空本地聊天记录')),
+              const PopupMenuItem(value: 'hide', child: Text('删除会话')),
               PopupMenuItem(
                 value: 'muted',
                 child: Text(_muted ? '关闭消息免打扰' : '开启消息免打扰'),
@@ -515,22 +683,8 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                       controller: _scroll,
                       reverse: true,
                       padding: const EdgeInsets.all(DmTheme.messageListPadding),
-                      itemCount:
-                          visibleMessages.length + (_next == null ? 0 : 1),
+                      itemCount: visibleMessages.length,
                       itemBuilder: (context, index) {
-                        if (index == visibleMessages.length) {
-                          return TextButton(
-                            onPressed: _busy || _sending
-                                ? null
-                                : () => _load(older: true),
-                            child: const Text(
-                              '加载更早消息',
-                              style: TextStyle(
-                                fontSize: DmTheme.loadOlderFontSize,
-                              ),
-                            ),
-                          );
-                        }
                         final item = DmMessage(visibleMessages[index]);
                         final mine = item.senderId == widget.userId;
                         final date = DateTime.tryParse(
@@ -539,136 +693,239 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                         final time = date == null
                             ? ''
                             : '${date.month}/${date.day} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
-                        return Align(
-                          alignment: mine
-                              ? Alignment.centerRight
-                              : Alignment.centerLeft,
-                          child: Container(
-                            constraints: BoxConstraints(
-                              maxWidth:
-                                  MediaQuery.sizeOf(context).width *
-                                  DmTheme.bubble.maxWidthRatio,
-                            ),
-                            margin: const EdgeInsets.only(
-                              bottom: DmTheme.bubbleBottomGap,
-                            ),
-                            padding: const EdgeInsets.all(
-                              DmTheme.bubblePadding,
-                            ),
-                            decoration: BoxDecoration(
-                              color: mine
-                                  ? colors.primary.withValues(
-                                      alpha: DmTheme.bubble.mineAlpha,
-                                    )
-                                  : colors.surface,
-                              borderRadius: BorderRadius.circular(
-                                DmTheme.bubble.radius,
+                        return GestureDetector(
+                          onLongPress: () => _actions(visibleMessages[index]),
+                          child: Align(
+                            alignment: mine
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: Container(
+                              constraints: BoxConstraints(
+                                maxWidth:
+                                    MediaQuery.sizeOf(context).width *
+                                    DmTheme.bubble.maxWidthRatio,
                               ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                UserAvatar(
-                                  url:
-                                      (mine
-                                              ? _selfProfile
-                                              : _peerProfile)?['avatar_url']
-                                          as String?,
-                                  radius: DmTheme.bubble.avatarRadius,
-                                  backgroundColor: colors.surface,
+                              margin: const EdgeInsets.only(
+                                bottom: DmTheme.bubbleBottomGap,
+                              ),
+                              padding: const EdgeInsets.all(
+                                DmTheme.bubblePadding,
+                              ),
+                              decoration: BoxDecoration(
+                                color: mine
+                                    ? colors.primary.withValues(
+                                        alpha: DmTheme.bubble.mineAlpha,
+                                      )
+                                    : colors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  DmTheme.bubble.radius,
                                 ),
-                                const SizedBox(height: DmTheme.bubbleAvatarGap),
-                                Text(
-                                  item.content,
-                                  style: TextStyle(
-                                    color: colors.onSurface,
-                                    fontSize:
-                                        DmTheme.bubble.messageTextFontSize,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  UserAvatar(
+                                    url:
+                                        (mine
+                                                ? _selfProfile
+                                                : _peerProfile)?['avatar_url']
+                                            as String?,
+                                    radius: DmTheme.bubble.avatarRadius,
+                                    backgroundColor: colors.surface,
                                   ),
-                                ),
-                                const SizedBox(height: DmTheme.bubbleTimeGap),
-                                if (item.failed)
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: IconButton(
-                                      tooltip:
-                                          '${item.localError ?? '发送失败'}；点击重试，或在输入框修改',
-                                      icon: Icon(
-                                        Icons.error_outline,
-                                        color: colors.error,
-                                        size: DmTheme.bubble.failedIconSize,
+                                  const SizedBox(
+                                    height: DmTheme.bubbleAvatarGap,
+                                  ),
+                                  if (visibleMessages[index]['reply_to_seq'] !=
+                                      null)
+                                    Text(
+                                      _messages
+                                              .where(
+                                                (m) =>
+                                                    m['seq'] ==
+                                                    visibleMessages[index]['reply_to_seq'],
+                                              )
+                                              .firstOrNull?['content'] ??
+                                          '引用的消息不在本机',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  if (visibleMessages[index]['image'] != null)
+                                    _PrivateImage(
+                                      session: widget.api.sessionId,
+                                      image: visibleMessages[index]['image'],
+                                      key: ValueKey(
+                                        visibleMessages[index]['image']['id'],
                                       ),
-                                      onPressed: _sending || _busy || !_canSend
-                                          ? null
-                                          : () {
-                                              _input.text = item.content;
-                                              _pendingText = item.content;
-                                              _pendingKey =
-                                                  item.clientMessageId;
-                                              _send();
-                                            },
+                                    )
+                                  else if (visibleMessages[index]['post_id'] !=
+                                      null)
+                                    TextButton.icon(
+                                      onPressed: () => _openPost(
+                                        visibleMessages[index]['post_id']
+                                            as int,
+                                      ),
+                                      icon: const Icon(Icons.article_outlined),
+                                      label: Text(
+                                        "查看帖子 #${visibleMessages[index]['post_id']}",
+                                      ),
+                                    )
+                                  else
+                                    Text(
+                                      item.content,
+                                      style: TextStyle(
+                                        color: colors.onSurface,
+                                        fontSize:
+                                            DmTheme.bubble.messageTextFontSize,
+                                      ),
+                                    ),
+                                  const SizedBox(height: DmTheme.bubbleTimeGap),
+                                  if (item.failed)
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: IconButton(
+                                        tooltip:
+                                            '${item.localError ?? '发送失败'}；点击重试，或在输入框修改',
+                                        icon: Icon(
+                                          Icons.error_outline,
+                                          color: colors.error,
+                                          size: DmTheme.bubble.failedIconSize,
+                                        ),
+                                        onPressed:
+                                            _sending || _busy || !_canSend
+                                            ? null
+                                            : () => _send(retry: item),
+                                      ),
+                                    ),
+                                  Text(
+                                    time,
+                                    style: TextStyle(
+                                      fontSize: DmTheme.bubble.timeFontSize,
+                                      color: mine
+                                          ? colors.onSurface
+                                          : colors.onSurfaceVariant,
                                     ),
                                   ),
-                                Text(
-                                  time,
-                                  style: TextStyle(
-                                    fontSize: DmTheme.bubble.timeFontSize,
-                                    color: mine
-                                        ? colors.onSurface
-                                        : colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         );
                       },
                     ),
             ),
-            if (_status != 'accepted') _requestBanner(),
-            if (_status == 'accepted')
+            if (_status == 'pending')
               Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  DmTheme.composerHorizontalPadding,
-                  DmTheme.composerTopPadding,
-                  DmTheme.composerHorizontalPadding,
-                  DmTheme.composerBottomPadding,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _input,
-                        readOnly: _sending || !_canSend,
-                        minLines: DmTheme.composer.minLines,
-                        maxLines: DmTheme.composer.maxLines,
-                        maxLength: DmTheme.composer.maxLength,
-                        style: const TextStyle(
-                          fontSize: DmTheme.composerFontSize,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: _canSend ? '输入私信' : '当前无法发送私信',
-                          counterText: '',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: DmTheme.composerSendGap),
-                    FilledButton(
-                      onPressed: _busy || _sending || !_canSend ? null : _send,
-                      child: const Text(
-                        '发送',
-                        style: TextStyle(
-                          fontSize: DmTheme.composerSendFontSize,
-                        ),
-                      ),
-                    ),
-                  ],
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  _remaining == null
+                      ? '回复后将进入正常会话'
+                      : _remaining == 0
+                      ? '对方回复后才能继续发送'
+                      : '对方回复前还可发送 $_remaining 条消息',
                 ),
               ),
+            if (_reply != null)
+              InputChip(
+                label: Text('引用第 $_reply 条消息'),
+                onDeleted: () => setState(() => _reply = null),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DmTheme.composerHorizontalPadding,
+                DmTheme.composerTopPadding,
+                DmTheme.composerHorizontalPadding,
+                DmTheme.composerBottomPadding,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline),
+                    onPressed: _busy || _sending || !_canSend
+                        ? null
+                        : _attachment,
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      onChanged: _typed,
+                      readOnly: _sending || !_canSend,
+                      minLines: DmTheme.composer.minLines,
+                      maxLines: DmTheme.composer.maxLines,
+                      maxLength: DmTheme.composer.maxLength,
+                      style: const TextStyle(
+                        fontSize: DmTheme.composerFontSize,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: _canSend ? '输入私信' : '当前无法发送私信',
+                        counterText: '',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: DmTheme.composerSendGap),
+                  FilledButton(
+                    onPressed: _busy || _sending || !_canSend ? null : _send,
+                    child: const Text(
+                      '发送',
+                      style: TextStyle(fontSize: DmTheme.composerSendFontSize),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _PrivateImage extends StatefulWidget {
+  final int session;
+  final Map<String, dynamic> image;
+  const _PrivateImage({super.key, required this.session, required this.image});
+  @override
+  State<_PrivateImage> createState() => _PrivateImageState();
+}
+
+class _PrivateImageState extends State<_PrivateImage> {
+  Future<Uint8List> fetch() =>
+      ApiClient.privateImage(widget.session, widget.image['id']);
+  late Future<Uint8List> data = fetch();
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.image['width'] as int, h = widget.image['height'] as int;
+    final scale = math.min(
+      1.0,
+      math.min(
+        math.min(240.0, MediaQuery.sizeOf(context).width * 0.55) / w,
+        320 / h,
+      ),
+    );
+    return SizedBox(
+      width: w * scale,
+      height: h * scale,
+      child: FutureBuilder<Uint8List>(
+        future: data,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: () => setState(() => data = fetch()),
+            );
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: Icon(Icons.image_outlined));
+          }
+          return Image.memory(
+            snapshot.data!,
+            fit: BoxFit.contain,
+            cacheWidth: (w * scale * MediaQuery.devicePixelRatioOf(context))
+                .ceil(),
+          );
+        },
       ),
     );
   }

@@ -20,8 +20,8 @@ void main() {
     await DmApi.request(7, 'conversations');
     await SystemApi.request(7, '9/read', body: {});
     expect(sent, [
-      'GET /node/messages/dm/conversations',
-      'POST /node/messages/system/9/read',
+      'GET /node/messages/v1/conversations',
+      'POST /node/messages/v1/system/9/read',
     ]);
   });
 

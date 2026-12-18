@@ -29,6 +29,9 @@ class SystemInboxPage extends StatefulWidget {
 class _SystemInboxPageState extends State<SystemInboxPage>
     with WidgetsBindingObserver {
   final List<Map<String, dynamic>> _items = [];
+  final _reading = <int>{};
+  // 已读不可撤销，迟到的列表快照不能覆盖本页已确认的结果。
+  final _confirmedReads = <int>{};
   int? _next;
   bool _busy = false;
   bool _initializing = true;
@@ -129,6 +132,23 @@ class _SystemInboxPageState extends State<SystemInboxPage>
     }
   }
 
+  bool _isRead(Map<String, dynamic> item) =>
+      item['is_read'] == true || _confirmedReads.contains(item['id']);
+
+  Future<void> _markRead(Map<String, dynamic> item) async {
+    if (!mounted || _isRead(item)) return;
+    final id = item['id'] as int;
+    if (!_reading.add(id)) return;
+    try {
+      final result = await widget.api.readNotification(id);
+      if (result['success'] != true) throw const DmException('服务器未确认已读');
+      if (mounted) setState(() => _confirmedReads.add(id));
+      await DmInboxService.refresh();
+    } finally {
+      _reading.remove(id);
+    }
+  }
+
   Future<void> _open(Map<String, dynamic> item) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -136,6 +156,7 @@ class _SystemInboxPageState extends State<SystemInboxPage>
           api: widget.api,
           item: item,
           category: widget.category,
+          onRead: () => _markRead(item),
         ),
       ),
     );
@@ -183,7 +204,7 @@ class _SystemInboxPageState extends State<SystemInboxPage>
                 final item = _items[index];
                 return ListTile(
                   leading: Badge(
-                    isLabelVisible: item['is_read'] != true,
+                    isLabelVisible: !_isRead(item),
                     child: const Icon(Icons.article_outlined),
                   ),
                   title: Text(item['title'] as String),
@@ -204,7 +225,9 @@ class _SystemMessageDetail extends StatefulWidget {
   final DmService api;
   final Map<String, dynamic> item;
   final String category;
+  final Future<void> Function() onRead;
   const _SystemMessageDetail({
+    required this.onRead,
     required this.api,
     required this.item,
     required this.category,
@@ -247,8 +270,7 @@ class _SystemMessageDetailState extends State<_SystemMessageDetail> {
 
   Future<void> _read() async {
     try {
-      await widget.api.readNotification(widget.item['id'] as int);
-      await DmInboxService.refresh();
+      if (mounted) await widget.onRead();
     } catch (error) {
       if (mounted) showAppToast(context, message: '标记已读失败：$error');
     }

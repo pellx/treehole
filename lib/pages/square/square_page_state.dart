@@ -31,7 +31,10 @@ mixin SquarePageStateMixin on State<SquarePage> {
   }
 
   double get _leftPullProgress =>
-      (_leftPullDistance / SquareRefreshTheme.ball.pullThreshold).clamp(0.0, 1.0);
+      (_leftPullDistance / SquareRefreshTheme.ball.pullThreshold).clamp(
+        0.0,
+        1.0,
+      );
 
   final _categories = ['默认', '问答', '资料', '兴趣', '梗图'];
 
@@ -151,6 +154,12 @@ mixin SquarePageStateMixin on State<SquarePage> {
     if (!mounted) return;
     setState(() {
       _posts.removeWhere((p) => PostStorage.isPostHidden(p.id));
+      for (final post in _posts) {
+        _comments[post.id] = PostStorage.getComments(post.comments);
+        if (_comments[post.id]!.length < post.comments.length) {
+          _postsNeedCommentRefresh.add(post.id);
+        }
+      }
       _comments.removeWhere((id, _) => PostStorage.isPostHidden(id));
       for (final list in _comments.values) {
         list.removeWhere((c) => PostStorage.isCommentHidden(c.id));

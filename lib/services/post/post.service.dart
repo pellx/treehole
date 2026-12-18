@@ -1,3 +1,4 @@
+import '../../storage/credential.storage.dart';
 import '../../api/posts/posts.api.dart';
 import '../../api/posts/reports.api.dart';
 import '../../models/post/comment.model.dart';
@@ -36,6 +37,7 @@ abstract final class PostService {
       final data = await PostsApi.post(id);
 
       if (data['hidden'] == true) {
+        if (data['viewer_only'] == true) return null;
         await PostStorage.applyHidden(posts: [id]);
         return null;
       }
@@ -54,6 +56,7 @@ abstract final class PostService {
     try {
       final data = await PostsApi.comment(id);
       if (data['hidden'] == true) {
+        if (data['viewer_only'] == true) return null;
         await PostStorage.applyHidden(comments: [id]);
         return null;
       }
@@ -64,6 +67,9 @@ abstract final class PostService {
   }
 
   static Future<void> syncCachedVisibility() async {
+    final session = CredentialStorage.current?.id;
+    final excluded = <int>{};
+    final masked = <int, String>{};
     final posts = PostStorage.getVisibilityPostIds();
     final comments = PostStorage.getCachedCommentIds();
     for (var i = 0; i < posts.length || i < comments.length; i += 200) {
@@ -71,6 +77,13 @@ abstract final class PostService {
         posts.skip(i).take(200).toList(),
         comments.skip(i).take(200).toList(),
       );
+      if (session != CredentialStorage.current?.id) {
+        return;
+      }
+      excluded.addAll((data['excluded_posts'] as List? ?? []).cast<int>());
+      for (final row in data['masked_comments'] as List? ?? []) {
+        masked[row['id'] as int] = row['label'] as String;
+      }
       final hiddenPosts = (data['hidden_posts'] as List).cast<int>();
       final hiddenComments = (data['hidden_comments'] as List).cast<int>();
       if (hiddenPosts.isNotEmpty || hiddenComments.isNotEmpty) {
@@ -79,6 +92,9 @@ abstract final class PostService {
           comments: hiddenComments,
         );
       }
+    }
+    if (session == CredentialStorage.current?.id) {
+      PostStorage.viewerVisibility(excluded, masked);
     }
   }
 

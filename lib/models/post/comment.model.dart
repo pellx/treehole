@@ -1,4 +1,5 @@
 class Comment {
+  final bool blocked;
   final int id; // 回复 ID
   final int postId; // 所属帖子 ID
   final int? toId; // 回复的目标回复 ID（楼中楼）
@@ -8,6 +9,7 @@ class Comment {
   final String createdAt; // 发布时间
 
   const Comment({
+    this.blocked = false,
     required this.id,
     required this.postId,
     this.toId,
@@ -25,6 +27,7 @@ class Comment {
 
   factory Comment.fromJson(Map<String, dynamic> json) {
     return Comment(
+      blocked: json['blocked'] == true,
       id: json['id'] as int,
       postId: json['post_id'] as int,
       toId: json['to_id'] as int?,

@@ -8,22 +8,17 @@ import '../../theme/messages/messages_theme.dart';
 import '../account/user_avatar.dart';
 
 /// 会话行：头像、昵称、最近消息，右侧时间和未读标记。
-/// 未接受的私信请求显示「请求」标记与同意/拒绝按钮。
 ///
 /// 所有尺寸都在 [DmTheme] 中调整，这里只负责取值与布局。
 class DmConversationTile extends StatelessWidget {
   final Map<String, dynamic> conversation;
   final VoidCallback? onTap;
-  final VoidCallback? onAccept;
-  final VoidCallback? onReject;
   final bool isFirst;
 
   const DmConversationTile({
     super.key,
     required this.conversation,
     this.onTap,
-    this.onAccept,
-    this.onReject,
     this.isFirst = false,
   });
 
@@ -43,31 +38,6 @@ class DmConversationTile extends StatelessWidget {
         : '${local.year}/${local.month}/${local.day}';
   }
 
-  Widget _requestButton(
-    BuildContext context,
-    String label,
-    VoidCallback? onPressed,
-    bool primary,
-  ) {
-    return TextButton(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        minimumSize: const Size(0, DmTheme.requestButtonMinHeight),
-        padding: const EdgeInsets.symmetric(
-          horizontal: DmTheme.requestButtonHorizontalPadding,
-        ),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        foregroundColor: primary
-            ? Theme.of(context).colorScheme.primary
-            : MessagesTheme.palette.secondaryLight,
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(fontSize: DmTheme.requestButtonFontSize),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -84,13 +54,8 @@ class DmConversationTile extends StatelessWidget {
     final content = row.lastContent?.replaceAll(RegExp(r'\s+'), ' ').trim();
     final status = row.status;
     final pending = status == 'pending';
-    final rejected = status == 'rejected';
     final requester = row.requester;
-    final stateText = pending
-        ? (requester ? '已发送私信请求，等待对方接受' : '请求与你私信')
-        : rejected
-        ? (requester ? '对方已拒绝你的私信请求' : '你已拒绝该私信请求')
-        : null;
+    final stateText = content == null && pending ? '消息请求' : null;
     final preview = stateText ?? content ?? '';
     final time = !row.hasLastMessage ? '无历史消息' : _time(row.lastCreatedAt);
     final count = row.unreadCount;
@@ -227,13 +192,6 @@ class DmConversationTile extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              if (pending &&
-                                  !requester &&
-                                  onAccept != null) ...[
-                                const SizedBox(width: DmTheme.requestButtonGap),
-                                _requestButton(context, '拒绝', onReject, false),
-                                _requestButton(context, '同意', onAccept, true),
-                              ],
                               if (muted) ...[
                                 const SizedBox(width: DmTheme.muteIconGap),
                                 Icon(
@@ -249,7 +207,9 @@ class DmConversationTile extends StatelessWidget {
                                   child: Badge(
                                     smallSize: MessagesTheme.unread.dotSize,
                                     largeSize: MessagesTheme.unread.badgeSize,
-                                    backgroundColor: MessagesTheme.unread.color,
+                                    backgroundColor: pending && !requester
+                                        ? Colors.orange
+                                        : MessagesTheme.unread.color,
                                     textColor: Colors.white,
                                     textStyle: TextStyle(
                                       fontFamily:

@@ -31,9 +31,7 @@ class DmService {
 
   Future<Map<String, dynamic>?> cached(String namespace, String path) async {
     await _checkSession();
-    final key = MessageSyncService.keyFor(namespace, path);
-    if (key == null) return null;
-    final data = (await MessageStorage.open(accountKey)).read(key);
+    final data = (await _sync()).cached(namespace, path);
     await _checkSession();
     return data;
   }
@@ -65,47 +63,31 @@ class DmService {
     Map<String, dynamic>? body,
   }) async {
     if (body == null) return _load('dm', path);
+    if (path.startsWith('local/')) {
+      await _checkSession();
+      final parts = path.split('/');
+      await (await _sync()).local(
+        int.parse(parts[1]),
+        parts[2],
+        seq: body['seq'] as int?,
+      );
+      return {};
+    }
+    if (path == 'send') {
+      final data = Map<String, dynamic>.of(body);
+      if (data['target']['conversation_id'] == 0) data['target'] = _draftTarget;
+      return _request('dm', path, body: data);
+    }
     final data = await _request('dm', path, body: body);
     if (path == 'conversations' || path == 'conversations/from-post') {
-      try {
-        final row = data['conversation'] as Map<String, dynamic>;
-        final cache = await MessageStorage.open(accountKey);
-        await cache.serial('dm/conversations', () async {
-          final saved = cache.read('dm/conversations');
-          if (saved != null &&
-              !(saved['items'] as List).any(
-                (item) => item['id'] == row['id'],
-              )) {
-            final state = await _request(
-              'dm',
-              'conversations/state',
-              body: {
-                'known': [
-                  {'id': row['id'], 'hash': List.filled(64, '0').join()},
-                ],
-              },
-            );
-            (saved['items'] as List).addAll(state['items'] as List);
-            await cache.write('dm/conversations', saved);
-          }
-        });
-      } catch (_) {}
-    }
-    if (RegExp(r'^conversations/[0-9]+/messages$').hasMatch(path)) {
-      try {
-        await (await _sync()).recordSent(path, data);
-      } catch (_) {}
+      _draftTarget = path == 'conversations'
+          ? body
+          : {'source_post_id': body['post_id']};
     }
     return data;
   }
 
-  /// 接受 / 拒绝陌生人的私信请求（仅接收方可调用）。
-  Future<Map<String, dynamic>> accept(int id) =>
-      request('conversations/$id/accept', body: const {});
-
-  Future<Map<String, dynamic>> reject(int id) =>
-      request('conversations/$id/reject', body: const {});
-
+  Json? _draftTarget;
   Future<Map<String, dynamic>> systemRequest(
     String path, {
     Map<String, dynamic>? body,
@@ -126,6 +108,9 @@ class DmService {
         _ => throw ArgumentError.value(namespace, 'namespace'),
       };
       await _checkSession();
+      if (body != null) {
+        MessageSyncService.invalidate();
+      }
       return data;
     } on ApiException catch (e) {
       throw DmException(
@@ -145,16 +130,12 @@ class DmService {
 }
 
 extension ConversationActions on DmService {
-  Future<Json> conversations(int? before, int pinned) => request(
-    'conversations${before == null ? '' : '?before_id=$before&before_pinned=$pinned'}',
-  );
+  Future<Json> conversations() => request('conversations');
   Future<Json?> cachedConversations() => cached('dm', 'conversations');
   Future<Json> fromPost(int id) =>
       request('conversations/from-post', body: {'post_id': id});
   Future<Json> startChat(int peer) =>
       request('conversations', body: {'peer_user_id': peer});
-  Future<Json> respond(int id, bool accepted) =>
-      request('conversations/$id/${accepted ? 'accept' : 'reject'}', body: {});
   Future<Json> preferences(int id, String field, bool value) =>
       request('conversations/$id/preferences', body: {field: value});
   Future<Json> markRead(int id, int seq) =>
@@ -164,13 +145,27 @@ extension ConversationActions on DmService {
       request(id == null ? 'unread' : 'conversations/$id/unread');
   Future<Json?> cachedHistory(int id) =>
       cached('dm', 'conversations/$id/messages');
-  Future<Json> history(int id, int? before) => request(
-    'conversations/$id/messages${before == null ? '' : '?before_seq=$before'}',
+  Future<Json> history(int id) => request('conversations/$id/messages');
+  Future<Json> sendText(int id, String text, String key, {int? reply}) =>
+      sendMessage(id, 'text', {'text': text}, key, reply: reply);
+  Future<Json> sendMessage(
+    int id,
+    String type,
+    Json content,
+    String key, {
+    int? reply,
+  }) => request(
+    'send',
+    body: {
+      'target': {'conversation_id': id},
+      'type': type,
+      'content': content,
+      'client_message_id': key,
+      if (reply != null) 'reply_to_seq': reply,
+    },
   );
-  Future<Json> sendText(int id, String text, String key) => request(
-    'conversations/$id/messages',
-    body: {'content': text, 'client_message_id': key},
-  );
+  Future<Json> localAction(int id, String action, {int? seq}) =>
+      request('local/$id/$action', body: {'seq': seq});
 }
 
 extension SystemInboxActions on DmService {

@@ -40,6 +40,11 @@ android {
             }) {
                 applicationIdSuffix = ".usbtest"
                 manifestPlaceholders["appLabel"] = "树洞测试"
+            } else if (defines.split(",").any {
+                String(Base64.getDecoder().decode(it)) == "MESSAGES_FIXTURE=true"
+            }) {
+                applicationIdSuffix = ".messagestest"
+                manifestPlaceholders["appLabel"] = "消息流程测试"
             }
         }
         release {

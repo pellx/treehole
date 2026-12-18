@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 /// 2. 会话结构与 `/node/messages/dm/conversations` 返回的 JSON 一致，
 ///    这样会话行、聊天页可以直接复用真实组件，测试"所见即线上"；
 /// 3. 覆盖私信模块的全部状态分支：待接受的请求（对方发起 / 我发起）、
-///    已拒绝（对方发起 / 我发起）、已接受但无消息、有历史且部分未读、
 ///    置顶 + 免打扰 + 99+ 未读、超长昵称、长文本压力、发送失败。
 class DmMockData extends ChangeNotifier {
   DmMockData._();
@@ -80,7 +79,11 @@ class DmMockData extends ChangeNotifier {
   /// 模拟"对方发来一条新消息"：给指定会话追加消息并增加未读。
   void incomingMessage({int? conversationId, String? content}) {
     final target = conversationOf(conversationId ?? 104);
-    if (target == null || target['status'] != 'accepted') return;
+    if (target == null) return;
+    if (target['is_requester'] == true) {
+      target['status'] = 'active';
+      target['can_send'] = true;
+    }
     final id = target['id'] as int;
     final message = _newMessage(
       id,
@@ -98,7 +101,6 @@ class DmMockData extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 模拟一个全新陌生人的私信请求（对方发起，0 条历史消息）。
   void spawnStrangerRequest() {
     final id = _nextConversationId++;
     final names = ['新来的陌生人', '路过的小猫', '夜航船', '不确定的落日'];
@@ -117,29 +119,10 @@ class DmMockData extends ChangeNotifier {
         asset: assets[index],
         status: 'pending',
         isRequester: false,
-        history: const [],
+        history: const [_Hist('你好', false, 1)],
       ),
     );
-    _messages[id] = [];
-    notifyListeners();
-  }
 
-  /// 对方接受了「我」发出的请求（用于 pending → accepted 的流转）。
-  void peerAccepts(int conversationId) {
-    final target = conversationOf(conversationId);
-    if (target == null) return;
-    target['status'] = 'accepted';
-    target['can_send'] = true;
-    target['accepted_at'] = DateTime.now().toUtc().toIso8601String();
-    notifyListeners();
-  }
-
-  /// 对方拒绝了「我」发出的请求。
-  void peerRejects(int conversationId) {    final target = conversationOf(conversationId);
-    if (target == null) return;
-    target['status'] = 'rejected';
-    target['can_send'] = false;
-    target['rejected_at'] = DateTime.now().toUtc().toIso8601String();
     notifyListeners();
   }
 
@@ -156,26 +139,6 @@ class DmMockData extends ChangeNotifier {
         isRequester: true,
       ),
     );
-    notifyListeners();
-  }
-
-  /// 我接受对方的请求。
-  void accept(int conversationId) {
-    final target = conversationOf(conversationId);
-    if (target == null || target['status'] != 'pending') return;
-    target['status'] = 'accepted';
-    target['can_send'] = true;
-    target['accepted_at'] = DateTime.now().toUtc().toIso8601String();
-    notifyListeners();
-  }
-
-  /// 我拒绝对方的请求。
-  void reject(int conversationId) {
-    final target = conversationOf(conversationId);
-    if (target == null || target['status'] != 'pending') return;
-    target['status'] = 'rejected';
-    target['can_send'] = false;
-    target['rejected_at'] = DateTime.now().toUtc().toIso8601String();
     notifyListeners();
   }
 
@@ -212,6 +175,19 @@ class DmMockData extends ChangeNotifier {
     final message = _messageOf(conversationId, messageId);
     if (message == null) return;
     message['local_status'] = failNextSend ? 'failed' : 'sent';
+    final target = conversationOf(conversationId)!;
+    if (!failNextSend && target['status'] == 'pending') {
+      if (target['is_request'] == true) {
+        target['status'] = 'active';
+        target['is_request'] = false;
+      } else {
+        target['can_send'] =
+            messagesOf(
+              conversationId,
+            ).where((m) => m['local_status'] != 'failed').length <
+            3;
+      }
+    }
     if (failNextSend) failNextSend = false;
     notifyListeners();
   }
@@ -313,7 +289,6 @@ class DmMockData extends ChangeNotifier {
       last = message;
     }
     _messages[id] = messages;
-    final now = DateTime.now().toUtc();
     return <String, dynamic>{
       'id': id,
       'peer_user_id': peerId,
@@ -336,22 +311,13 @@ class DmMockData extends ChangeNotifier {
       'pinned': pinned,
       'status': status,
       'is_requester': isRequester,
-      'can_send': status == 'accepted',
-      'requested_at': status == 'pending'
-          ? now.subtract(const Duration(hours: 2)).toIso8601String()
-          : null,
-      'accepted_at': status == 'accepted'
-          ? now.subtract(const Duration(days: 2)).toIso8601String()
-          : null,
-      'rejected_at': status == 'rejected'
-          ? now.subtract(const Duration(hours: 5)).toIso8601String()
-          : null,
+      'is_request': status == 'pending' && !isRequester,
+      'can_send': true,
     };
   }
 
   /// 铺满全部场景，会话按时间倒序插入。
   void _seed() {
-    // 1. 对方发来请求，已有几句往来 —— 会话行出现「请求」标签与同意/拒绝按钮。
     _conversations.add(
       _cap(
         id: 101,
@@ -385,7 +351,7 @@ class DmMockData extends ChangeNotifier {
         id: 103,
         name: '苏晚',
         asset: 'assets/mu/mu-flower.png',
-        status: 'accepted',
+        status: 'active',
         isRequester: true,
       ),
     );
@@ -396,7 +362,7 @@ class DmMockData extends ChangeNotifier {
         id: 104,
         name: '阿哲',
         asset: 'assets/mu/mu-flase.png',
-        status: 'accepted',
+        status: 'active',
         isRequester: true,
         unread: 3,
         history: const [
@@ -422,7 +388,7 @@ class DmMockData extends ChangeNotifier {
         id: 105,
         name: '豆豆',
         asset: 'assets/mu/mu-true.png',
-        status: 'accepted',
+        status: 'active',
         isRequester: false,
         unread: 5,
         muted: true,
@@ -441,7 +407,7 @@ class DmMockData extends ChangeNotifier {
         id: 106,
         name: '橘子汽水味的夏天啊真的很好喝对吧',
         asset: 'assets/mu/reflash-puton.png',
-        status: 'accepted',
+        status: 'active',
         isRequester: true,
         unread: 128,
         history: const [
@@ -458,7 +424,7 @@ class DmMockData extends ChangeNotifier {
         id: 107,
         name: '老白',
         asset: 'assets/mu/reflash-waiting.png',
-        status: 'accepted',
+        status: 'active',
         isRequester: false,
         unread: 1,
         history: [
@@ -472,31 +438,28 @@ class DmMockData extends ChangeNotifier {
       ),
     );
 
-    // 8. 我发起、对方拒绝 —— 24 小时冷却文案。
     _conversations.add(
       _cap(
         id: 108,
         name: '陈默',
         asset: 'assets/mu/mu-think.png',
-        status: 'rejected',
+        status: 'pending',
         isRequester: true,
         history: const [_Hist('你好，可以聊两句吗', true, 60 * 3)],
       ),
     );
 
-    // 9. 对方发起、我拒绝 —— 另一种 rejected 文案。
     _conversations.add(
       _cap(
         id: 109,
         name: '木木',
         asset: 'assets/mu/mu-flower.png',
-        status: 'rejected',
+        status: 'pending',
         isRequester: false,
         history: const [_Hist('打扰了，想认识一下', false, 60 * 6)],
       ),
     );
 
-    // 10. 我发起、等待对方接受 —— 可被"对方接受/拒绝"按钮流转。
     _conversations.add(
       _cap(
         id: 110,

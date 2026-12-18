@@ -59,6 +59,7 @@ abstract final class ApiClient {
           queryParameters: query,
           options: Options(
             method: method,
+            responseType: T == Uint8List ? ResponseType.bytes : null,
             headers: headers,
             receiveTimeout: timeout,
           ),
@@ -104,13 +105,26 @@ abstract final class ApiClient {
         : null,
   );
 
-  static Future<Json> upload(String path, File file, {String? type}) async {
+  static Future<Uint8List> privateImage(int sessionId, String id) =>
+      _send<Uint8List>(
+        'GET',
+        '/messages/v1/images/${Uri.encodeComponent(id)}',
+        signed: true,
+        sessionId: sessionId,
+      );
+  static Future<Json> upload(
+    String path,
+    File file, {
+    String? type,
+    int? sessionId,
+  }) async {
     try {
       final bytes = await file.readAsBytes();
       return await _send<Json>(
         'POST',
         path,
         signed: true,
+        sessionId: sessionId,
         timeout: const Duration(seconds: 90),
         publishHash: '$type:${sha256.convert(bytes)}',
         body: () => FormData.fromMap({

@@ -1,3 +1,4 @@
+import '../messages/push.service.dart';
 import 'dart:async';
 
 import '../../api/core/api_client.dart';
@@ -119,6 +120,8 @@ class SessionService {
   }
 
   Future<void> activate(Session s) async {
+    final old = current?.id;
+    if (old != null && old != s.id) await PushService.unbind(old);
     _socket.disconnect();
     _timer?.cancel();
     await CredentialStorage.select(s);
@@ -164,6 +167,7 @@ class SessionService {
     final id = current?.id;
     if (id == null) return;
     try {
+      await PushService.unbind(id);
       await SessionApi.logout(id);
     } on ApiException {
       /* Always sign out locally. */
@@ -174,6 +178,9 @@ class SessionService {
 
   Future<void> forgetCurrent() async {
     final id = current?.id;
-    if (id != null) await _clear(id);
+    if (id != null) {
+      await PushService.unbind(id);
+      await _clear(id);
+    }
   }
 }

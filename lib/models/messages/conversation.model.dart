@@ -9,7 +9,7 @@ extension type Conversation(Map<String, dynamic> _data) {
   bool get hasLastMessage => _last != null;
   String? get lastContent => _last?['content'] as String?;
   String? get lastCreatedAt => _last?['created_at'] as String?;
-  String get status => _data['status'] as String? ?? 'accepted';
+  String get status => _data['status'] as String? ?? 'active';
   bool get requester => _data['is_requester'] == true;
   int get unreadCount => _data['unread_count'] as int? ?? 0;
   bool get muted => _data['muted'] == true;
