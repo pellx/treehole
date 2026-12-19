@@ -26,11 +26,13 @@ abstract final class PostsApi {
     required int postId,
     required String content,
     bool isAnonymous = false,
+    int? sessionId,
   }) async => Comment.fromJson(
-    await ApiClient.post('/posts/v2/comment', {
-      'postId': postId,
-      'content': content,
-      'is_anonymous': isAnonymous,
-    }, publish: true),
+    await ApiClient.post(
+      '/posts/v2/comment',
+      {'postId': postId, 'content': content, 'is_anonymous': isAnonymous},
+      publish: true,
+      sessionId: sessionId,
+    ),
   );
 }

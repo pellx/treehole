@@ -26,6 +26,12 @@ class DmConversationTile extends StatelessWidget {
     this.group,
   }) : assert(group == null || inboxLayout != null);
 
+  /// 会话行、请求与搜索只展示同一份摘要；普通文字里出现表情标记时不替换。
+  static String? messagePreview(String? content) => switch (content) {
+    '[表情:送花]' || '[表情:赞同]' || '[表情:思考]' || '[表情:不行]' => '[表情]',
+    _ => content?.replaceAll(RegExp(r'\s+'), ' ').trim(),
+  };
+
   String _time(String? raw) {
     final date = TimezoneService.parseServerDateTime(raw);
     if (date == null) return '';
@@ -75,7 +81,7 @@ class DmConversationTile extends StatelessWidget {
             ? '用户 #${row.peerId}'
             : displayName);
     final pending = entry == null && row.status == 'pending';
-    final content = row.lastContent?.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final content = messagePreview(row.lastContent);
     final preview = content ?? (pending ? '消息请求' : '');
     final time = entry != null
         ? ''

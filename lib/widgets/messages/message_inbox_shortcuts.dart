@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../theme/common/app_colors.dart';
 import '../../theme/messages/messages_theme.dart';
 
-/// 顶部三个系统消息入口：回复、公告、审核。
+/// 顶部三个系统消息入口：回复、公告、通知。通知沿用已有的 moderation 分类。
 class MessageInboxShortcuts extends StatelessWidget {
   final Map<String, dynamic> counts;
   final bool showUnread;
@@ -55,9 +55,9 @@ class MessageInboxShortcuts extends StatelessWidget {
             ),
             (
               'moderation',
-              '审核',
-              '审核与举报',
-              Icons.verified_user_rounded,
+              '通知',
+              '通知',
+              Icons.mail_rounded,
               MessagesTheme.icons.moderationIconColor,
             ),
           ])

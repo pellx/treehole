@@ -1,6 +1,8 @@
 # 消息系统：方案与讨论决策记录
 
-最后更新：2026-09-28  
+最后更新：2026-12-19。正式实现见下方「决策记录」的 2026-12-19 条目；以下旧范围和待讨论项按当时版本保留。
+
+2026-09-28 基线：
 状态：基础私信已完成代码实现并同步后端；后续章节为最新决定。数据库迁移由用户执行，完整真机与生产联调尚未确认。
 
 当前范围：用户间文字私信、实时更新、头像、免打扰、私信黑名单、未读/已读与在线本地通知。官方通知与管理员端暂缓，完整离线推送尚未接入。
@@ -194,6 +196,15 @@
 9. 用户删除会话、注销账号后，消息保留与删除规则是什么？
 
 ## 8. 决策记录
+
+### 2026-12-19：正式收件箱、会话与提醒设置
+
+- [主壳](../lib/pages/main_shell.dart)在消息页把中央「＋」交给[消息首页](../lib/pages/messages/messages_page.dart)；广场继续发帖。左侧刷新球叠加在列表上，不拉伸内容。铃铛、分类菜单与个人设置共用[消息提醒设置](../lib/pages/settings/notification_settings_page.dart)。
+- [发起私信](../lib/pages/messages/dm_compose.dart)仅按完整数字 ID 解析目标，留空横滑最近普通会话；「搜索消息」只搜已有会话。资料与草稿不建会话，首次发送绑定确认的对象。请求单列，不计普通角标数字。
+- [会话设置](../lib/pages/messages/dm_chat_settings_page.dart)清空只影响本机，按确认框打开时的序号保留新消息；主动拉取按序号分页合并，支持中断后继续。单会话未读支持 `after_seq`，不以云端已读模拟清空。
+- [系统收件箱](../lib/pages/messages/system_inbox_page.dart)的回复、公告、个人通知分别一键已读，账号安全独立。回复卡显示帖子编号、当前可见的回复和原帖引用；匿名不显示身份，署名仅显示公开昵称。快捷回复默认匿名，切换保留草稿。点卡片在[广场](../lib/pages/square/reply_post_navigation.dart)确认原帖可见后才标读。删除只隐藏本人的回复通知。
+- `moderation` 展示为「通知」。登录前及同刻的公告仅可查看，登录边界来自服务端；提醒开关和未读计数分开。新服务需支持 `notification-preferences`、`system/read-category`、`system/:id/delete-reply` 和更新的同步字段。缺少能力不能假报保存成功。代码集成不代表已部署。
+- 回归：`flutter test --no-pub test/messages test/visual/message_review`；[正式组件预览](../test/visual/integrated_messages/review_test.dart)使用合成数据，运行 `flutter test --no-pub test/visual/integrated_messages`。导图另传 `MESSAGE_LAYOUT_FONT` 和 `INTEGRATED_MESSAGES_OUTPUT` 两个 dart-define，指定中文字体与新的输出目录。仅本地使用的照片不随仓库分发。组件测试不能替代真实设备和服务联调。
 
 ### 2026-09-28：确定业务目的
 

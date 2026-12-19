@@ -19,27 +19,50 @@ class DmException implements Exception {
 class DmService {
   final int sessionId;
   final String accountKey;
+  final int _userId;
   bool _closed = false;
-  DmService._(this.sessionId, this.accountKey);
-  Future<MessageSyncService> _sync() async =>
-      MessageSyncService(await MessageStorage.open(accountKey), _request);
+  MessageSyncService? _messages;
+  DmService._(this.sessionId, this._userId) : accountKey = 'user:$_userId';
+
+  Future<MessageSyncService> _sync() async {
+    _checkSession();
+    final saved = _messages;
+    if (saved != null) return saved;
+    final cache = await MessageStorage.open(accountKey);
+    _checkSession();
+    return _messages ??= MessageSyncService(
+      cache,
+      _request,
+      userId: _userId,
+      sessionId: sessionId,
+      checkSession: _checkSession,
+    );
+  }
 
   static Future<DmService?> openLocal() async {
     final s = SessionService.instance.current;
-    return s == null ? null : DmService._(s.id, 'user:${s.userId}');
+    return s == null ? null : DmService._(s.id, s.userId);
   }
 
-  Future<Map<String, dynamic>?> cached(String namespace, String path) async {
-    await _checkSession();
+  bool _isReplyPage(String namespace, String path) =>
+      namespace == 'system' &&
+      Uri.parse(path).queryParameters['category'] == 'reply';
+
+  Future<Json?> cached(String namespace, String path) async {
+    _checkSession();
+    // 拉黑、删帖或隐藏评论未必推进消息版本；不能从旧缓存展示署名和正文。
+    if (_isReplyPage(namespace, path)) return null;
     final data = (await _sync()).cached(namespace, path);
-    await _checkSession();
+    _checkSession();
     return data;
   }
 
-  Future<Map<String, dynamic>> _load(String namespace, String path) async {
-    await _checkSession();
-    final result = await (await _sync()).load(namespace, path);
-    await _checkSession();
+  Future<Json> _load(String namespace, String path) async {
+    final sync = await _sync();
+    final result = _isReplyPage(namespace, path)
+        ? await sync.verifiedReplies(path)
+        : await sync.load(namespace, path);
+    _checkSession();
     return result;
   }
 
@@ -52,63 +75,86 @@ class DmService {
     return local;
   }
 
-  Future<void> _checkSession() async {
-    if (_closed || SessionService.instance.current?.id != sessionId) {
+  void _checkSession() {
+    final current = SessionService.instance.current;
+    if (_closed || current?.id != sessionId || current?.userId != _userId) {
       throw const DmException('登录状态已变化，请返回消息页重新进入');
     }
   }
 
-  Future<Map<String, dynamic>> request(
-    String path, {
-    Map<String, dynamic>? body,
-  }) async {
+  Json? _draftTarget;
+  int _draftGeneration = 0;
+
+  Future<Json> request(String path, {Json? body}) async {
     if (body == null) return _load('dm', path);
     if (path.startsWith('local/')) {
-      await _checkSession();
       final parts = path.split('/');
       await (await _sync()).local(
         int.parse(parts[1]),
         parts[2],
         seq: body['seq'] as int?,
       );
+      _checkSession();
       return {};
     }
-    if (path == 'send') {
-      final data = Map<String, dynamic>.of(body);
-      if (data['target']['conversation_id'] == 0) data['target'] = _draftTarget;
-      return _request('dm', path, body: data);
+    if (path == 'send' && body['target']['conversation_id'] == 0) {
+      final target = _draftTarget;
+      if (target == null) throw const DmException('请重新选择私信对象');
+      return _request('dm', path, body: {...body, 'target': target});
     }
-    final data = await _request('dm', path, body: body);
-    if (path == 'conversations' || path == 'conversations/from-post') {
-      _draftTarget = path == 'conversations'
-          ? body
-          : {'source_post_id': body['post_id']};
+    final lookup = path == 'lookup-peer';
+    if (lookup ||
+        path == 'conversations' ||
+        path == 'conversations/from-post') {
+      final generation = lookup ? null : ++_draftGeneration;
+      if (!lookup) _draftTarget = null;
+      final result = await _request(
+        'dm',
+        lookup ? 'conversations' : path,
+        body: body,
+        invalidate: false,
+      );
+      _checkSession();
+      if (result['user_id'] != _userId ||
+          (body['peer_user_id'] != null &&
+              result['conversation']?['peer_user_id'] !=
+                  body['peer_user_id'])) {
+        throw const DmException('私信对象不匹配，请重新选择');
+      }
+      if (!lookup) {
+        if (generation != _draftGeneration) throw const DmException('私信对象已变化');
+        _draftTarget = path == 'conversations'
+            ? {'peer_user_id': body['peer_user_id']}
+            : {'source_post_id': body['post_id']};
+      }
+      return result;
     }
-    return data;
+    return _request('dm', path, body: body);
   }
 
-  Json? _draftTarget;
-  Future<Map<String, dynamic>> systemRequest(
-    String path, {
-    Map<String, dynamic>? body,
-  }) => body == null
-      ? _load('system', path)
-      : _request('system', path, body: body);
+  Future<Json> systemRequest(String path, {Json? body}) async {
+    if (body == null) return _load('system', path);
+    final result = await (await _sync()).systemAction(path, body);
+    _checkSession();
+    if (result['success'] != true) throw const DmException('服务器未确认操作');
+    return result;
+  }
 
   Future<Map<String, dynamic>> _request(
     String namespace,
     String path, {
     Map<String, dynamic>? body,
+    bool invalidate = true,
   }) async {
-    await _checkSession();
+    _checkSession();
     try {
       final data = switch (namespace) {
         'dm' => await DmApi.request(sessionId, path, body: body),
         'system' => await SystemApi.request(sessionId, path, body: body),
         _ => throw ArgumentError.value(namespace, 'namespace'),
       };
-      await _checkSession();
-      if (body != null) {
+      _checkSession();
+      if (body != null && invalidate) {
         MessageSyncService.invalidate();
       }
       return data;
@@ -122,8 +168,9 @@ class DmService {
   }
 
   Future<void> reconnectRealtime() async {
-    await _checkSession();
+    _checkSession();
     await SessionService.instance.ensureSession();
+    _checkSession();
   }
 
   void close() => _closed = true;
@@ -134,6 +181,8 @@ extension ConversationActions on DmService {
   Future<Json?> cachedConversations() => cached('dm', 'conversations');
   Future<Json> fromPost(int id) =>
       request('conversations/from-post', body: {'post_id': id});
+  Future<Json> lookupPeer(int peer) =>
+      request('lookup-peer', body: {'peer_user_id': peer});
   Future<Json> startChat(int peer) =>
       request('conversations', body: {'peer_user_id': peer});
   Future<Json> preferences(int id, String field, bool value) =>
@@ -146,18 +195,33 @@ extension ConversationActions on DmService {
   Future<Json?> cachedHistory(int id) =>
       cached('dm', 'conversations/$id/messages');
   Future<Json> history(int id) => request('conversations/$id/messages');
-  Future<Json> sendText(int id, String text, String key, {int? reply}) =>
-      sendMessage(id, 'text', {'text': text}, key, reply: reply);
+  Future<Json> sendText(
+    int id,
+    String text,
+    String key, {
+    int? reply,
+    int? draftPeerId,
+  }) => sendMessage(
+    id,
+    'text',
+    {'text': text},
+    key,
+    reply: reply,
+    draftPeerId: draftPeerId,
+  );
   Future<Json> sendMessage(
     int id,
     String type,
     Json content,
     String key, {
     int? reply,
+    int? draftPeerId,
   }) => request(
     'send',
     body: {
-      'target': {'conversation_id': id},
+      'target': id == 0 && draftPeerId != null
+          ? {'peer_user_id': draftPeerId}
+          : {'conversation_id': id},
       'type': type,
       'content': content,
       'client_message_id': key,
@@ -170,6 +234,7 @@ extension ConversationActions on DmService {
 
 extension SystemInboxActions on DmService {
   Future<Json> summary() => systemRequest('summary');
+  Future<Json> notificationSnapshot() => systemRequest('notification-snapshot');
   Future<Json?> cachedSummary() => cached('system', 'summary');
   Future<Json?> cachedInbox(String category) =>
       cached('system', '?category=$category');
@@ -177,4 +242,8 @@ extension SystemInboxActions on DmService {
     '?category=$category${before == null ? '' : '&before_id=$before'}',
   );
   Future<Json> readNotification(int id) => systemRequest('$id/read', body: {});
+  Future<Json> readCategory(String category) =>
+      systemRequest('read-category', body: {'category': category});
+  Future<Json> deleteReplyNotification(int id) =>
+      systemRequest('$id/delete-reply', body: {});
 }

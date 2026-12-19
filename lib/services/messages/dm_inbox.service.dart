@@ -6,31 +6,35 @@ import '../../storage/credential.storage.dart';
 import 'dm.service.dart';
 import 'dm_notification.service.dart';
 
+typedef _FetchUnread = Future<Map<String, dynamic>?> Function(int);
+
 class DmInboxService {
   static final unread = ValueNotifier<int>(0);
   static final hasUnread = ValueNotifier<bool>(false);
   static int? visibleConversationId;
   static int _generation = 0;
   static bool _busy = false;
-  static bool _pending = false;
+  static _FetchUnread? _pending;
 
   /// 账号变化时同步清空。旧请求不能阻塞新账号，也不能在切回后覆盖新结果。
   static void reset() {
     _generation++;
-    _busy = _pending = false;
+    _busy = false;
+    _pending = null;
     visibleConversationId = null;
     unread.value = 0;
     hasUnread.value = false;
     unawaited(DmNotificationService.clear());
   }
 
-  static Future<void> refresh() => refreshWith((sid) async {
-    final api = await DmService.open();
+  static Future<void> refresh({DmService? api}) => refreshWith((sid) async {
+    // 收件箱已有当前会话的接口，复用它并由页面管理生命周期。
+    final source = api ?? await DmService.open();
     try {
-      if (api.sessionId != sid) return null;
-      return await api.unread();
+      if (source.sessionId != sid) return null;
+      return await source.unread();
     } finally {
-      api.close();
+      if (api == null) source.close();
     }
   });
 
@@ -39,7 +43,8 @@ class DmInboxService {
     Future<Map<String, dynamic>?> Function(int) fetch,
   ) async {
     if (_busy) {
-      _pending = true;
+      // 合并为最后一次刷新，旧页面的接口可能已关闭。
+      _pending = fetch;
       return;
     }
     final sid = CredentialStorage.current?.id;
@@ -64,10 +69,9 @@ class DmInboxService {
     } finally {
       if (generation == _generation) {
         _busy = false;
-        if (_pending) {
-          _pending = false;
-          unawaited(refreshWith(fetch));
-        }
+        final pending = _pending;
+        _pending = null;
+        if (pending != null) unawaited(refreshWith(pending));
       }
     }
   }

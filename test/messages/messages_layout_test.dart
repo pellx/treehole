@@ -293,13 +293,13 @@ void main() {
         expect(area.splashFactory, NoSplash.splashFactory);
       }
     }
-    for (final action in ['取消', '返回', '清除']) {
+    for (final action in ['取消', '返回', '标为已读']) {
       await tester.tap(find.byIcon(Icons.done_all));
       await tester.pumpAndSettle();
       expect(find.text('一键已读'), findsOneWidget);
-      expect(find.text('是否清除全部新消息提醒？'), findsOneWidget);
+      expect(find.text('将所有私信和通知标为已读？'), findsOneWidget);
       expect(find.text('取消'), findsOneWidget);
-      expect(find.text('清除'), findsOneWidget);
+      expect(find.text('标为已读'), findsOneWidget);
       expect(api.markAllReadCalls, 0);
       if (action == '返回') {
         await tester.binding.handlePopRoute();
@@ -308,7 +308,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
-      expect(api.markAllReadCalls, action == '清除' ? 1 : 0);
+      expect(api.markAllReadCalls, action == '标为已读' ? 1 : 0);
     }
     await tester.pump(const Duration(seconds: 2));
   });
@@ -325,7 +325,7 @@ void main() {
 
     expect(find.byType(DmConversationTile), findsNWidgets(2));
     expect(find.text('消息请求'), findsOneWidget);
-    expect(find.text('在这里查看陌生人发来的私信'), findsOneWidget);
+    expect(find.text('在这里查看收到的消息请求'), findsOneWidget);
     expect(find.text('账号安全'), findsOneWidget);
     expect(find.text('在这里查看登录和账号安全提醒'), findsOneWidget);
     expect(find.text('还没有私信会话'), findsNothing);
@@ -376,21 +376,24 @@ void main() {
         expect(center.dy - safeTop, closeTo(y, 0.5), reason: '$finder 上下位置');
       }
 
-      checkCenter(find.text('消息'), width / 2, 24);
+      checkCenter(find.text('消息'), width / 2, 22);
       checkCenter(
-        find.byIcon(Icons.notifications_none),
+        find.descendant(
+          of: find.byKey(const Key('inbox-bell')),
+          matching: find.byIcon(Icons.notifications_off_outlined),
+        ),
         25 + width * 0.02,
-        24 + width * 0.02,
+        22,
       );
-      checkCenter(find.byIcon(Icons.done_all), width - 68, 24);
-      checkCenter(find.byIcon(Icons.more_vert), width - 24, 24);
+      checkCenter(find.byIcon(Icons.done_all), width - 68, 22);
+      checkCenter(find.byIcon(Icons.more_horiz_rounded), width - 24, 22);
       for (final (icon, label, x) in const [
         (Icons.chat_bubble_rounded, '回复', 79.3),
         (Icons.campaign_rounded, '公告', 180.0),
-        (Icons.verified_user_rounded, '审核', 280.7),
+        (Icons.mail_rounded, '通知', 280.7),
       ]) {
-        checkCenter(find.byIcon(icon), width * x / 360, 90);
-        checkCenter(find.text(label), width * x / 360, 127);
+        checkCenter(find.byIcon(icon), width * x / 360, 88);
+        checkCenter(find.text(label), width * x / 360, 125);
         expect(tester.widget<Text>(find.text(label)).style!.fontSize, 13.6);
         final plate = find
             .ancestor(of: find.byIcon(icon), matching: find.byType(Container))
@@ -403,8 +406,8 @@ void main() {
       }
       final rows = find.byType(DmConversationTile);
       expect(tester.getTopLeft(rows.first).dy - safeTop, closeTo(147.3, 0.5));
-      checkCenter(find.byIcon(Icons.security), 36, 182);
-      checkCenter(find.byIcon(Icons.mark_email_unread_outlined), 36, 253);
+      checkCenter(find.byIcon(Icons.mark_email_unread_outlined), 36, 182);
+      checkCenter(find.byIcon(Icons.security), 36, 253);
       checkCenter(find.byType(UserAvatar).first, 36, 324);
       checkCenter(find.byType(UserAvatar).last, 36, 395);
       final avatarWidth = tester.getSize(find.byType(UserAvatar).first).width;
@@ -474,7 +477,14 @@ void main() {
               : MessagesTheme.headerBackgroundLight,
         );
         expect(find.byType(MessageInboxShortcuts), findsOneWidget);
-        expect(find.byType(DmConversationTile), findsNWidgets(5));
+        final tiles = find.byType(DmConversationTile);
+        expect(tiles, findsNWidgets(5));
+        expect(
+          tester
+              .widgetList<DmConversationTile>(tiles)
+              .map((row) => row.group?.title ?? row.conversation['id']),
+          [1, '消息请求', '账号安全', 2, 3],
+        );
         for (final label in ['林同学', '消息请求', '账号安全']) {
           final title = tester.widget<Text>(find.text(label));
           expect(
@@ -482,11 +492,7 @@ void main() {
             dark ? const Color(0xFFF5F5F5) : const Color(0xFF18191C),
           );
         }
-        for (final label in [
-          '可以的，我们明天再聊。',
-          '在这里查看陌生人发来的私信',
-          '在这里查看登录和账号安全提醒',
-        ]) {
+        for (final label in ['可以的，我们明天再聊。', '在这里查看收到的消息请求', '在这里查看登录和账号安全提醒']) {
           final summary = tester.widget<Text>(find.text(label));
           expect(summary.style!.fontSize, 13);
           expect(
@@ -519,7 +525,7 @@ void main() {
         expect(avatar.center.dy, closeTo(firstRow.center.dy, 1));
         final reply = tester.getCenter(find.text('回复'));
         final announcement = tester.getCenter(find.text('公告'));
-        final moderation = tester.getCenter(find.text('审核'));
+        final moderation = tester.getCenter(find.text('通知'));
         expect(reply.dx, lessThan(announcement.dx));
         expect(announcement.dx, lessThan(moderation.dx));
         expect(find.text('林同学'), findsOneWidget);
@@ -540,7 +546,13 @@ void main() {
             tester.getRect(find.byType(DmConversationTile).first).right - 36,
           ),
         );
-        expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
+        expect(
+          find.descendant(
+            of: tiles,
+            matching: find.byIcon(Icons.notifications_off_outlined),
+          ),
+          findsOneWidget,
+        );
         final pin = tester.getRect(find.byIcon(Icons.push_pin));
         final nick = tester.getRect(find.text('林同学'));
         expect(nick.left, tester.getTopLeft(find.text('可以的，我们明天再聊。')).dx);
@@ -579,7 +591,7 @@ void main() {
     await tester.pumpAndSettle();
     final after = tester.getTopLeft(shortcuts).dy;
     expect(after, lessThan(before));
-    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.text('发起私信'), findsOneWidget);
@@ -612,8 +624,8 @@ void main() {
       ),
     );
     await tester.tap(find.text('回复'));
-    await tester.tap(find.text('审核'));
-    expect(opened, ['reply:帖子回复', 'moderation:审核与举报']);
+    await tester.tap(find.text('通知'));
+    expect(opened, ['reply:帖子回复', 'moderation:通知']);
   });
 
   testWidgets('a conversation never falls back to a message count', (
@@ -717,7 +729,7 @@ void main() {
       await capture('messages-$mode');
       await tester.tap(find.byIcon(Icons.done_all));
       await tester.pumpAndSettle();
-      expect(find.text('是否清除全部新消息提醒？'), findsOneWidget);
+      expect(find.text('将所有私信和通知标为已读？'), findsOneWidget);
       await capture('messages-read-all-$mode');
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();

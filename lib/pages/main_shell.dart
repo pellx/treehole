@@ -1,4 +1,3 @@
-import '../services/messages/push.service.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -8,6 +7,7 @@ import '../services/account/account_display.dart';
 import '../services/app_tab_request.dart';
 import '../services/messages/dm_inbox.service.dart';
 import '../services/messages/dm_notification.service.dart';
+import '../services/messages/push.service.dart';
 import '../services/realtime.service.dart';
 import '../storage/credential.storage.dart';
 import '../widgets/app_bottom_nav.dart';
@@ -52,28 +52,48 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     unawaited(DmNotificationService.initialize().catchError((_) {}));
     CredentialStorage.owner.addListener(DmInboxService.reset);
     accountDisplayEpoch.addListener(_accountChanged);
-    _dmSubscription = RealtimeService.instance.dmEvents.listen((event) {
+    _dmSubscription = RealtimeService.instance.dmEvents.listen((event) async {
       if (event.sessionId != CredentialStorage.current?.id) return;
-      DmInboxService.refresh();
-      if (event.notify &&
-          (!PushService.ready ||
-              WidgetsBinding.instance.lifecycleState ==
-                  AppLifecycleState.resumed) &&
-          event.conversationId != null &&
-          !(DmInboxService.visibleConversationId == event.conversationId &&
-              WidgetsBinding.instance.lifecycleState ==
-                  AppLifecycleState.resumed)) {
-        unawaited(
-          DmNotificationService.show(event.sessionId, event.conversationId!),
+      unawaited(DmInboxService.refresh());
+      // 连接就绪和系统通知也要更新角标，但不是私信。所有 tab 的提示统一走提醒设置。
+      final id = event.conversationId;
+      final foreground = _inForeground;
+      String? message;
+      if (id == null || id == 0) {
+        final reminder = await DmNotificationService.systemReminder(
+          event.sessionId,
+          baseline: id == null,
         );
-        if (mounted &&
-            _currentIndex != 2 &&
-            WidgetsBinding.instance.lifecycleState ==
-                AppLifecycleState.resumed) {
-          showAppToast(context, message: '收到一条新私信');
+        if (id == 0) message = reminder;
+      } else if (id > 0 && event.notify) {
+        if (foreground
+            ? DmInboxService.visibleConversationId == id
+            : PushService.ready) {
+          return;
+        }
+        final shown = await DmNotificationService.show(
+          event.sessionId,
+          id,
+          foreground: foreground,
+          canShowBackground: () =>
+              mounted &&
+              !_inForeground &&
+              !PushService.ready &&
+              DmInboxService.visibleConversationId != id,
+        );
+        if (shown && DmInboxService.visibleConversationId != id) {
+          message = '收到一条新消息';
         }
       }
+      if (mounted &&
+          foreground &&
+          _inForeground &&
+          message != null &&
+          event.sessionId == CredentialStorage.current?.id) {
+        showAppToast(context, message: message);
+      }
     });
+    _primeSystemReminders();
     DmInboxService.refresh();
     AppTabRequest.pending.addListener(_onTabRequested);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -105,8 +125,18 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     }
   }
 
+  bool get _inForeground =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  void _primeSystemReminders() {
+    final sessionId = CredentialStorage.current?.id;
+    if (sessionId == null) return;
+    unawaited(DmNotificationService.systemReminder(sessionId, baseline: true));
+  }
+
   void _accountChanged() {
     if (CredentialStorage.current == null) return;
+    _primeSystemReminders();
     unawaited(PushService.start());
     unawaited(DmInboxService.refresh());
   }
@@ -125,7 +155,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
   final _homeKey = GlobalKey<SquarePageState>();
   final _favoritesKey = GlobalKey();
-  final _messagesKey = GlobalKey();
+  final _messagesKey = GlobalKey<MessagesPageState>();
   final _userKey = GlobalKey();
 
   static const _labels = ['广场', '收藏', '消息', '我的'];
@@ -179,7 +209,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           hasUnread: DmInboxService.hasUnread.value,
           currentIndex: _currentIndex,
           onTap: _onTap,
-          onPublishTap: _openCreatePost,
+          onPublishTap: _currentIndex == 2
+              ? () => _messagesKey.currentState?.compose()
+              : _openCreatePost,
           labels: _labels,
         ),
       ),

@@ -92,6 +92,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '即时显示');
+      await tester.pump();
       await tester.tap(find.text('发送'));
       await tester.pump();
       expect(find.text('即时显示'), findsOneWidget);
@@ -125,6 +126,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '本地失败');
+      await tester.pump();
       await tester.tap(find.text('发送'));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.error_outline), findsOneWidget);
@@ -156,47 +158,48 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(UserAvatar), findsOneWidget);
-      await tester.tap(find.byTooltip('聊天设置'));
+      FilledButton send() =>
+          tester.widget<FilledButton>(find.widgetWithText(FilledButton, '发送'));
+      expect(send().onPressed, isNull);
+      await tester.enterText(find.byType(TextField), '保留草稿');
+      await tester.pump();
+      expect(send().onPressed, isNotNull);
+      await tester.tap(find.byTooltip('会话设置'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('开启消息免打扰'));
+      await tester.tap(find.text('消息免打扰'));
       await tester.pumpAndSettle();
       expect(api.muted, isTrue);
-      await tester.tap(find.byTooltip('聊天设置'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('置顶聊天'));
       await tester.pumpAndSettle();
       expect(api.pinned, isTrue);
       expect(api.muted, isTrue);
-      await tester.tap(find.byTooltip('聊天设置'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('取消置顶聊天'));
+      await tester.tap(find.text('置顶聊天'));
       await tester.pumpAndSettle();
       expect(api.pinned, isFalse);
-      await tester.tap(find.byTooltip('聊天设置'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('加入黑名单'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('加入黑名单').last);
+      await tester.tap(find.text('加入'));
       await tester.pumpAndSettle();
       expect(api.blocked, isTrue);
       expect(api.muted, isTrue);
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '发送'))
-            .onPressed,
-        isNull,
-      );
-      await tester.tap(find.byTooltip('聊天设置'));
+      await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('移出黑名单'));
+      expect(find.widgetWithText(TextField, '保留草稿'), findsOneWidget);
+      expect(send().onPressed, isNull);
+      await tester.tap(find.byTooltip('会话设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('已加入黑名单'), findsOneWidget);
+      await tester.tap(find.text('加入黑名单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移出'));
       await tester.pumpAndSettle();
       expect(api.blocked, isFalse);
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '发送'))
-            .onPressed,
-        isNotNull,
-      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(send().onPressed, isNotNull);
+      await tester.enterText(find.byType(TextField), '  ');
+      await tester.pump();
+      expect(send().onPressed, isNull);
       await tester.pump(const Duration(seconds: 2));
     },
   );
@@ -255,9 +258,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '已送达');
+      await tester.pump();
       await tester.tap(find.text('发送'));
       await tester.pumpAndSettle();
-      if (edited) await tester.enterText(find.byType(TextField), '保留草稿');
+      if (edited) {
+        await tester.enterText(find.byType(TextField), '保留草稿');
+        await tester.pump();
+      }
       api.history.add({
         'client_message_id': api.sends.single['client_message_id'],
         'id': 1,
@@ -304,6 +311,7 @@ void main() {
         await tester.pumpAndSettle();
       }
       await tester.enterText(find.byType(TextField), '网络超时');
+      await tester.pump();
       await tester.tap(find.text('发送'));
       await tester.pumpAndSettle();
       expect(api.sends.single['reply_to_seq'], quote ? 8 : null);
@@ -311,6 +319,7 @@ void main() {
         tester.widget<InputChip>(find.byType(InputChip)).onDeleted!();
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField), '另一条草稿');
+        await tester.pump();
       }
       await tester.tap(find.byIcon(Icons.error_outline));
       await tester.pumpAndSettle();
@@ -338,6 +347,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '你好');
+      await tester.pump();
       await tester.tap(find.text('发送'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(TextField, '你好'), findsOneWidget);

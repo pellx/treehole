@@ -63,6 +63,9 @@ app.*.map.json
 # Font extraction data
 /data/
 
+# Local-only photo fixtures for offline message previews
+/test/visual/message_review/avatars/*.jpg
+
 # Widget Preview related
 .widget_preview/
 
