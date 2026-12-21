@@ -197,6 +197,12 @@
 
 ## 8. 决策记录
 
+### 2026-12-19：广场署名入口与提示位置
+
+- [帖子卡片](../lib/widgets/post/post_card.dart)中，点击贴文或回复的公开署名可选择「私信」。署名回复按回复编号解析，即使原帖匿名也不改变回复自己的署名状态。匿名回复、不可见内容及无法确认的作者不能作为私信来源；不按昵称猜测账号。
+- [私信服务](../lib/services/messages/dm.service.dart)通过 `conversations/from-comment` 解析 `comment_id`，无既有会话时以 `target.source_comment_id` 首发。旧服务不支持时不能改用帖子作者或同名用户。现有会话沿用会话编号。
+- 收藏空状态与消息未登录提示均以顶栏和底栏之间的主体为准，整组中心位于横向 50%、纵向 46%；不改变已登录收件箱及底部发布按钮位置。
+
 ### 2026-12-19：正式收件箱、会话与提醒设置
 
 - [主壳](../lib/pages/main_shell.dart)在消息页把中央「＋」交给[消息首页](../lib/pages/messages/messages_page.dart)；广场继续发帖。左侧刷新球叠加在列表上，不拉伸内容。铃铛、分类菜单与个人设置共用[消息提醒设置](../lib/pages/settings/notification_settings_page.dart)。

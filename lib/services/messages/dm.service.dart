@@ -103,9 +103,14 @@ class DmService {
       return _request('dm', path, body: {...body, 'target': target});
     }
     final lookup = path == 'lookup-peer';
-    if (lookup ||
-        path == 'conversations' ||
-        path == 'conversations/from-post') {
+    // 首发保留原始来源，便于服务端在发送时重新核验署名和可见性。
+    final Json? target = switch (path) {
+      'conversations' => {'peer_user_id': body['peer_user_id']},
+      'conversations/from-post' => {'source_post_id': body['post_id']},
+      'conversations/from-comment' => {'source_comment_id': body['comment_id']},
+      _ => null,
+    };
+    if (lookup || target != null) {
       final generation = lookup ? null : ++_draftGeneration;
       if (!lookup) _draftTarget = null;
       final result = await _request(
@@ -115,17 +120,21 @@ class DmService {
         invalidate: false,
       );
       _checkSession();
+      final conversation = result['conversation'];
       if (result['user_id'] != _userId ||
+          conversation is! Json ||
+          conversation['id'] is! int ||
+          conversation['id'] < 0 ||
+          conversation['peer_user_id'] is! int ||
+          conversation['peer_user_id'] <= 0 ||
+          conversation['peer_user_id'] == _userId ||
           (body['peer_user_id'] != null &&
-              result['conversation']?['peer_user_id'] !=
-                  body['peer_user_id'])) {
+              conversation['peer_user_id'] != body['peer_user_id'])) {
         throw const DmException('私信对象不匹配，请重新选择');
       }
       if (!lookup) {
         if (generation != _draftGeneration) throw const DmException('私信对象已变化');
-        _draftTarget = path == 'conversations'
-            ? {'peer_user_id': body['peer_user_id']}
-            : {'source_post_id': body['post_id']};
+        if (conversation['id'] == 0) _draftTarget = target;
       }
       return result;
     }
@@ -181,6 +190,8 @@ extension ConversationActions on DmService {
   Future<Json?> cachedConversations() => cached('dm', 'conversations');
   Future<Json> fromPost(int id) =>
       request('conversations/from-post', body: {'post_id': id});
+  Future<Json> fromComment(int id) =>
+      request('conversations/from-comment', body: {'comment_id': id});
   Future<Json> lookupPeer(int peer) =>
       request('lookup-peer', body: {'peer_user_id': peer});
   Future<Json> startChat(int peer) =>

@@ -38,8 +38,11 @@ class DmChatPage extends StatefulWidget {
   final int peerId;
   final int userId;
 
-  /// 首页传入已解析的联系人和权限。帖子入口不传，首发保留来源帖校验。
+  /// 已解析的联系人资料和发送权限。
   final Json? initialConversation;
+
+  /// 从署名贴文或回复进入时，首发沿用服务解析的来源。
+  final bool fromAuthor;
 
   const DmChatPage({
     super.key,
@@ -48,6 +51,7 @@ class DmChatPage extends StatefulWidget {
     required this.peerId,
     required this.userId,
     this.initialConversation,
+    this.fromAuthor = false,
   });
 
   @override
@@ -65,7 +69,9 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
   final _localMessages = <Json>[];
   late int _id = widget.conversationId;
   int? get _draftPeerId =>
-      _id == 0 && widget.initialConversation != null ? widget.peerId : null;
+      _id == 0 && !widget.fromAuthor && widget.initialConversation != null
+      ? widget.peerId
+      : null;
   bool _expired = false;
   bool get _current => mounted && !_expired;
   bool _busy = false;
@@ -158,6 +164,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     if (oldWidget.api != widget.api ||
         oldWidget.userId != widget.userId ||
         oldWidget.peerId != widget.peerId ||
+        oldWidget.fromAuthor != widget.fromAuthor ||
         oldWidget.conversationId != widget.conversationId) {
       _expire();
     }

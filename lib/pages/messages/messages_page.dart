@@ -17,11 +17,13 @@ import '../../theme/common/app_colors.dart';
 import '../../theme/messages/dm_theme.dart';
 import '../../theme/messages/messages_theme.dart';
 import '../../widgets/app_app_bar.dart';
+import '../../widgets/account/sms_primary_button.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/messages/dm_conversation_tile.dart';
 import '../../widgets/messages/message_inbox_shortcuts.dart';
 import '../../widgets/messages/message_refresh.dart';
+import '../../widgets/page_prompt.dart';
 import '../account/register_page.dart';
 import '../settings/notification_settings_page.dart';
 import '../settings/settings_navigation.dart';
@@ -68,6 +70,11 @@ class MessagesPageState extends State<MessagesPage>
 
   // 保留调试开关：这里只走原有 DmMockData，不打开正式会话或同步数据。
   bool get _mock => kDebugMode && DmMockData.instance.enabled;
+  bool get _sessionPresent =>
+      widget.debugHasSession ?? SessionService.instance.current != null;
+  bool get _sessionGated =>
+      !_mock && (widget.api == null || widget.debugHasSession != null);
+  bool get _needsLogin => _sessionGated && !_sessionPresent;
   late bool _wasMock;
   bool _mockNoticesRead = false;
   List<Map<String, dynamic>> get _all =>
@@ -87,6 +94,10 @@ class MessagesPageState extends State<MessagesPage>
   void initState() {
     super.initState();
     _wasMock = _mock;
+    if (_needsLogin) {
+      _requiresLogin = true;
+      _initializing = false;
+    }
     _realtimeSubscription = RealtimeService.instance.dmEvents.listen((event) {
       if (!mounted || _mock || event.sessionId != _api?.sessionId) return;
       if (ModalRoute.of(context)?.isCurrent != true) return;
@@ -110,6 +121,7 @@ class MessagesPageState extends State<MessagesPage>
   }
 
   void _scheduleReload() {
+    if (_needsLogin) return;
     final generation = _generation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || generation != _generation) return;
@@ -130,12 +142,14 @@ class MessagesPageState extends State<MessagesPage>
     _generation++;
     _api?.close();
     _api = null;
+    final needsLogin = _needsLogin;
     setState(() {
       _clearItems();
       _refreshKey = GlobalKey<MessageRefreshState>();
       _loading = null;
-      _initializing = true;
-      _failed = _requiresLogin = _refreshPending = false;
+      _initializing = !needsLogin;
+      _failed = _refreshPending = false;
+      _requiresLogin = needsLogin;
       _readingAll = _openingSystemInbox = _composing = false;
       _mockNoticesRead = false;
     });
@@ -145,7 +159,8 @@ class MessagesPageState extends State<MessagesPage>
   @override
   void didUpdateWidget(covariant MessagesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.api, widget.api)) {
+    if (!identical(oldWidget.api, widget.api) ||
+        oldWidget.debugHasSession != widget.debugHasSession) {
       _accountChanged();
     } else if (widget.active && !oldWidget.active) {
       _scheduleReload();
@@ -195,10 +210,7 @@ class MessagesPageState extends State<MessagesPage>
   }
 
   Future<void> _notReady() async {
-    if (_loading == null &&
-        (_requiresLogin ||
-            !(widget.debugHasSession ??
-                SessionService.instance.current != null))) {
+    if (_requiresLogin || _needsLogin) {
       await Navigator.of(
         context,
       ).push(MaterialPageRoute<void>(builder: (_) => const RegisterPage()));
@@ -412,9 +424,60 @@ class MessagesPageState extends State<MessagesPage>
     }
   }
 
+  Widget _buildLoginPrompt(CommonColors colors) {
+    final textColor = colors.onSurface;
+    final secondaryColor = colors.secondary;
+    return PagePrompt(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+        child: SizedBox(
+          width: 280,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.mail_outline_rounded, size: 48, color: textColor),
+              const SizedBox(height: 16),
+              Text(
+                '登录后查看消息',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: textColor,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '登录后即可查看私信和通知',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: secondaryColor),
+              ),
+              const SizedBox(height: 24),
+              SmsPrimaryButton(
+                key: const Key('messages-login'),
+                label: '登录/注册',
+                onPressed: _notReady,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<AppColors>()!.common;
+    if (_needsLogin || (_sessionGated && _requiresLogin)) {
+      return AppScaffold(
+        title: '消息',
+        backgroundColor: colors.background,
+        appBarBackgroundColor: colors.background,
+        appBarHeight: MessagesLayout.of(context).headerHeight - 4,
+        automaticallyImplyLeading: false,
+        body: _buildLoginPrompt(colors),
+      );
+    }
     final layout = MessagesLayout.of(context);
     final headerHeight = layout.headerHeight - 4;
     final counts = _mock
@@ -615,6 +678,16 @@ class MessagesPageState extends State<MessagesPage>
 
   Future<void> _loadInbox(int generation) async {
     if (_mock) return;
+    if (_needsLogin) {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _clearItems();
+          _failed = false;
+          _requiresLogin = true;
+        });
+      }
+      return;
+    }
     try {
       if (_api == null) {
         final local = widget.api == null ? await DmService.openLocal() : null;

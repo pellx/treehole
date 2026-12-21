@@ -32,19 +32,13 @@ class Comment {
       postId: json['post_id'] as int,
       toId: json['to_id'] as int?,
       author: json['author'] as String? ?? '',
-      isAnonymous: _asBool(json['is_anonymous']),
+      // 服务端和缓存必须明确标记为非匿名，不能仅凭残留的昵称开放私信。
+      isAnonymous: !_isSigned(json['is_anonymous']),
       content: json['content'] as String? ?? '',
       createdAt: json['created_at'] as String? ?? '',
     );
   }
 }
 
-bool _asBool(dynamic v) {
-  if (v is bool) return v;
-  if (v is num) return v != 0;
-  if (v is String) {
-    final s = v.toLowerCase();
-    return s == 'true' || s == '1';
-  }
-  return false;
-}
+bool _isSigned(Object? value) =>
+    value == false || value == 0 || value == 'false' || value == '0';
