@@ -59,6 +59,7 @@ app.*.map.json
 # Hive local storage (generated at runtime)
 *.hive
 *.lock
+!pubspec.lock
 
 # Font extraction data
 /data/
