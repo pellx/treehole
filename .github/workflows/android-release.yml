@@ -161,7 +161,11 @@ jobs:
             apk="release/treehole-v$VERSION-$abi.apk"
             "$tools" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert"
             actual_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-cert" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
-            test "$actual_cert" = '0fc09641f0e1bf4e675cf4f9b07535da8a64ea99f72214afb83e0b49484abc8'
+            if [[ "$actual_cert" != '0fc09641f0e1bf4e675cf4f9b07535da8a64ea99f72214afb83e0b49484abc8' ]]; then
+              echo "Unexpected certificate for $apk, actual=$actual_cert" >&2
+              cat "$RUNNER_TEMP/apk-cert" >&2
+              exit 1
+            fi
             offset=0
             case "$abi" in
               armeabi-v7a) offset=1000 ;;
@@ -170,7 +174,11 @@ jobs:
             esac
             expected_code=$((BUILD_NUMBER * 10000 + offset))
             "$aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging"
-            grep -Eq "package: name='com\\.example\\.treehole' versionCode='$expected_code' versionName='$VERSION'" "$RUNNER_TEMP/apk-badging"
+            if ! grep -Eq "package: name='com\\.example\\.treehole' versionCode='$expected_code' versionName='$VERSION'" "$RUNNER_TEMP/apk-badging"; then
+              echo "Unexpected Android metadata for $apk, expected versionCode=$expected_code versionName=$VERSION" >&2
+              grep '^package:' "$RUNNER_TEMP/apk-badging" >&2 || true
+              exit 1
+            fi
           done
 
       - name: Prepare release files and version.json
