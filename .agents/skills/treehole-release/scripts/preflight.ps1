@@ -21,10 +21,10 @@ try {
             gh auth status
             if ($LASTEXITCODE -ne 0) { $problems.Add('GitHub login required') }
         }
-        ssh -o BatchMode=yes -o ConnectTimeout=10 -p 400 pell@www.leisure.xin "test -d /var/www/img/flutter_app_version && test ! -e /var/www/img/flutter_app_version/v$Version"
+        ssh server "test -d /opt/treehole/production/storage/flutter_app_version && test ! -e /opt/treehole/production/storage/flutter_app_version/v$Version"
         if ($LASTEXITCODE -ne 0) { $problems.Add('SSH/directory check failed or version already exists') }
         foreach ($abi in @('arm64-v8a','armeabi-v7a','x86_64','all')) {
-            $url = "https://www.leisure.xin:33433/flutter_app_version/v$Version/treehole-v$Version-$abi.apk"
+            $url = "https://tree.leisure.xin/resources/releases/android/v$Version/treehole-v$Version-$abi.apk"
             try { $response = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 15; $problems.Add("Target already served: $url ($($response.StatusCode))") }
             catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { Write-Output "Available target: $url" } else { $problems.Add("Unable to verify target: $url") } }
         }

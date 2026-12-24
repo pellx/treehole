@@ -1,9 +1,12 @@
 -- Use releases/1.1.2/apply.sql and rollback.sql as the executable pattern.
--- Substitute the user-specified version, backup table suffix, title, log, description and URL.
--- Keep actual newline characters in strings; escape single quotes as two quotes.
--- Always capture preexisting rows BEFORE UPDATE; capture once per connection.
--- UPDATE by (version_number, platform), then INSERT SELECT WHERE NOT EXISTS.
+-- Substitute the user-specified version, backup table suffix, title, log,
+-- description and URL.
+-- Keep actual newline characters in strings and escape single quotes as two quotes.
+-- Always capture preexisting rows BEFORE UPDATE and capture once per connection.
+-- New Android releases are published to the production resources release directory.
+-- They do not update versions.download_url. Keep this template for historical
+-- rollback or audit work only.
 -- This is single-operator idempotence, not concurrent uniqueness.
--- Run SELECT verification inside the transaction; leave COMMIT to the user.
+-- Run SELECT verification inside the transaction and leave COMMIT to the user.
 -- Never delete another release. Backups must survive in a separate persistent export
 -- if the user wants rollback after disconnecting the MySQL session.

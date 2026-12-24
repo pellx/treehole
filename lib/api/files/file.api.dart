@@ -20,7 +20,7 @@ abstract final class FileApi {
   }
 
   static Future<Uint8List> original(String name) =>
-      ApiClient.bytes('${ApiConfig.originals}/$name');
+      ApiClient.bytes('${ApiConfig.mediaUploadBase}/$name');
 
   static Future<Uint8List> thumbnail(String fileName) => ApiClient.bytes(
     '${ApiConfig.base}/file-processor/convert/2webp/upload/$fileName',
