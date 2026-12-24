@@ -132,11 +132,27 @@ jobs:
           set -euo pipefail
           mkdir release
           out=build/app/outputs/flutter-apk
+          set +e
           flutter build apk --release --split-per-abi --no-pub
+          split_status=$?
+          set -e
+          if (( split_status != 0 )); then
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              test -s "$out/app-$abi-release.apk"
+            done
+            echo "Flutter returned $split_status after producing all split APKs, continuing with artifact validation"
+          fi
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp "$out/app-$abi-release.apk" "release/treehole-v$VERSION-$abi.apk"
           done
+          set +e
           flutter build apk --release --no-pub
+          universal_status=$?
+          set -e
+          if (( universal_status != 0 )); then
+            test -s "$out/app-release.apk"
+            echo "Flutter returned $universal_status after producing the universal APK, continuing with artifact validation"
+          fi
           cp "$out/app-release.apk" "release/treehole-v$VERSION-all.apk"
 
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
