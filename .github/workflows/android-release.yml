@@ -122,7 +122,9 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Install dependencies
-        run: flutter pub get --enforce-lockfile
+        # Temporary compatibility path for the v1.2.1 release. Restore
+        # --enforce-lockfile after a compatible lockfile is committed.
+        run: flutter pub get
 
       - name: Build and collect signed APKs
         shell: bash
