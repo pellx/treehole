@@ -150,12 +150,6 @@ class Scenario {
         ],
       });
     }
-    if (path == 'recovery-profile') {
-      if (data['recovery_code'] == 'a' * 32) {
-        return reply({'message': 'RECOVERY_CODE_INVALID'}, 400);
-      }
-      return reply(profile(0));
-    }
     if (path == 'register') {
       if (data['user_display_id'] == '模拟审核拒绝') {
         return reply({'message': '用户名审核未通过: 昵称内容不合规'}, 400);
@@ -577,23 +571,19 @@ Future<void> recovery(Review r) async {
       ..count = 1
       ..direct = false,
   );
-  await r.snap('32-待核验脱敏账号');
-  await r.type('a' * 32);
-  await r.snap('33-找回码已填');
-  await r.click('查看旧账号');
-  await r.snap('34-无效找回码');
-  await r.type('b' * 32);
-  await r.click('查看旧账号');
-  expect(find.text('ID: 1107'), findsOneWidget);
-  await r.snap('35-核验后确认绑定');
+  await r.snap('32-可直接绑定的脱敏账号');
+  await r.click('月＊＊');
+  await r.snap('33-选中脱敏账号');
+  await r.click('绑定此账号');
+  await r.snap('34-绑定结果');
   await r.lookup(
     Scenario()
       ..count = 2
       ..direct = false,
   );
-  await r.snap('36-多账号脱敏列表');
+  await r.snap('35-多账号脱敏列表');
   await r.click('月＊＊');
-  await r.snap('37-选中脱敏账号');
+  await r.snap('36-选中脱敏账号');
 }
 
 Future<void> change(Review r) async {

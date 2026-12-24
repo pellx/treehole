@@ -8,16 +8,10 @@ import 'package:treehole/theme/common/app_colors.dart';
 
 class _Flow extends PhoneAuthService {
   String? chosen;
-  @override
-  Future<RecoveryProfile> recoveryProfile(String candidate, String code) async {
-    expect(candidate, 'two');
-    return (id: 32, name: '乙的昵称', avatar: null, created: DateTime(2021, 3, 4));
-  }
-
   String? registered;
 
   @override
-  Future<void> recover(String candidate, String? code) async {
+  Future<void> recover(String candidate) async {
     chosen = candidate;
     throw const ApiException('invalid', code: 'RECOVERY_CODE_INVALID');
   }
@@ -205,45 +199,28 @@ void main() {
     expect(flow.registered, isNull);
   });
 
-  testWidgets('单个候选默认选中，缺少找回码不能提交', (tester) async {
-    await open(tester, single: true);
+  testWidgets('单个候选默认选中，可直接提交绑定', (tester) async {
+    final flow = await open(tester, single: true);
     expect(find.text('待绑定'), findsOneWidget);
     expect(find.text('（甲＊＊）'), findsOneWidget);
-    expect(
-      tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
-      isNull,
-    );
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.text('绑定此账号'));
+    await tester.pumpAndSettle();
+    expect(flow.chosen, 'one');
   });
 
-  testWidgets('多候选切换清空找回码，仅传递当前候选引用', (tester) async {
+  testWidgets('多候选选择后直接绑定当前候选', (tester) async {
     final flow = await open(tester);
     expect(find.text('待绑定'), findsNothing);
     await tester.tap(find.text('甲＊＊'));
-    await tester.pump();
-    await tester.enterText(find.byType(TextField), 'a' * 32);
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
     await tester.tap(find.text('乙＊＊'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
-      isEmpty,
-    );
-    await tester.enterText(find.byType(TextField), 'b' * 32);
-    await tester.pump();
-    await tester.ensureVisible(find.text('查看旧账号'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('查看旧账号'));
-    await tester.pumpAndSettle();
-    expect(flow.chosen, isNull);
-    expect(find.text('乙的昵称'), findsOneWidget);
-    expect(find.text('ID: 32'), findsOneWidget);
-    expect(find.text('注册于 2021-03-04'), findsOneWidget);
-    await tester.ensureVisible(find.text('绑定此账号'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('绑定此账号'));
     await tester.pumpAndSettle();
     expect(flow.chosen, 'two');
     expect(flow.registered, isNull);
-    expect(find.textContaining('找回码无效'), findsOneWidget);
+    expect(find.textContaining('未确认操作结果'), findsOneWidget);
   });
 }

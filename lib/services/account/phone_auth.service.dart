@@ -55,18 +55,11 @@ class PhoneAuthService {
     return AuthApi.recoverable(_id);
   }
 
-  Future<RecoveryProfile> recoveryProfile(String candidate, String code) {
+  Future<void> recover(String candidate) async {
     if (step != PhoneStep.name || !_verified || _registered || change) {
       throw StateError('请先验证新手机号');
     }
-    return AuthApi.recoveryProfile(_id, candidate, code);
-  }
-
-  Future<void> recover(String candidate, String? code) async {
-    if (step != PhoneStep.name || !_verified || _registered || change) {
-      throw StateError('请先验证新手机号');
-    }
-    final session = await AuthApi.bind(_id, candidate, code);
+    final session = await AuthApi.bind(_id, candidate);
     await _activate(session);
     step = PhoneStep.done;
   }

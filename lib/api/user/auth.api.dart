@@ -41,19 +41,6 @@ abstract final class AuthApi {
     );
   }
 
-  static Future<RecoveryProfile> recoveryProfile(
-    String flowId,
-    String candidate,
-    String code,
-  ) async {
-    final data = await ApiClient.post('/user/v1/auth/recovery-profile', {
-      'flow_id': flowId,
-      'candidate': candidate,
-      'recovery_code': code,
-    });
-    return _profile(data);
-  }
-
   static RecoveryProfile _profile(Map<String, dynamic> data) {
     return (
       id: data['user_id'] as int,
@@ -66,12 +53,10 @@ abstract final class AuthApi {
   static Future<Session> bind(
     String flowId,
     String candidate,
-    String? code,
   ) async => Session.fromJson(
     await ApiClient.post('/user/v1/auth/bind', {
       'flow_id': flowId,
       'candidate': candidate,
-      if (code != null) 'recovery_code': code,
     }),
   );
 

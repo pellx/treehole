@@ -80,23 +80,11 @@ void main() {
                   ],
           });
         }
-        if (path == '/node/user/v1/auth/recovery-profile') {
-          expect(body['candidate'], 'second');
-          expect(body['recovery_code'], 'mock-code');
-          return reply({
-            'user_id': 1,
-            'user_display_id': '乙的昵称',
-            'avatar_url': 'https://example.org/user-icon/mock.webp',
-            'created_at': '2021-03-04T12:00:00Z',
-          });
-        }
         if (path == '/node/user/v1/auth/bind') {
-          if (direct) {
-            expect(body, {'flow_id': id, 'candidate': 'first'});
-          } else {
-            expect(body['candidate'], 'second');
-            expect(body['recovery_code'], 'mock-code');
-          }
+          expect(body, {
+            'flow_id': id,
+            'candidate': direct ? 'first' : 'second',
+          });
         } else if (registered) {
           expect(path, '/node/user/v1/auth/login');
           expect(body, {'flow_id': id});
@@ -133,13 +121,13 @@ void main() {
     await flow.submit('123456', '');
     final options = await flow.findAccounts();
     expect(options.direct, isTrue);
-    await flow.recover(options.candidates.first.ref, null);
+    await flow.recover(options.candidates.first.ref);
     expect(flow.step, PhoneStep.done);
     expect(sessions, hasLength(1));
     expect(calls, isNot(contains('/node/user/v1/auth/recovery-profile')));
   });
 
-  test('找回旧账号只使用短信验证后的候选和找回码，不注册新用户', () async {
+  test('找回旧账号只使用短信验证后的候选，不注册新用户', () async {
     await start();
     expect(() => flow.findAccounts(), throwsStateError);
     await flow.submit('123456', '');
@@ -147,14 +135,8 @@ void main() {
     expect(choices.candidates.first.profile?.name, '甲的昵称');
     expect(choices.candidates.last.profile, isNull);
     expect(choices.candidates.last.label, '乙＊＊');
-    final profile = await flow.recoveryProfile('second', 'mock-code');
-    expect(profile.id, 1);
-    expect(profile.name, '乙的昵称');
-    expect(profile.avatar, endsWith('/user-icon/mock.webp'));
-    expect(profile.created.toUtc(), DateTime.utc(2021, 3, 4, 12));
-    expect(flow.step, PhoneStep.name);
     expect(sessions, isEmpty);
-    await flow.recover(choices.candidates.last.ref, 'mock-code');
+    await flow.recover(choices.candidates.last.ref);
     expect(flow.step, PhoneStep.done);
     expect(sessions.single.userId, 1);
     expect(calls, isNot(contains('/node/user/v1/auth/register')));

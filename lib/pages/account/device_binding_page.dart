@@ -69,6 +69,8 @@ class _DeviceBindingPageState extends State<DeviceBindingPage> {
                   data: DeviceCardData(
                     displayName: item.name,
                     platform: item.platform,
+                    deviceModel: item.deviceModel,
+                    systemVersion: item.systemVersion,
                     lastSeen: item.lastSeen,
                     isCurrent: item.current,
                   ),

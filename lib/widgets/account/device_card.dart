@@ -8,12 +8,16 @@ import '../../theme/common/app_colors.dart';
 class DeviceCardData {
   final String displayName;
   final String? platform;
+  final String? deviceModel;
+  final String? systemVersion;
   final DateTime? lastSeen;
   final bool isCurrent;
   const DeviceCardData({
     required this.displayName,
     required this.isCurrent,
     this.platform,
+    this.deviceModel,
+    this.systemVersion,
     this.lastSeen,
   });
 }
@@ -307,8 +311,12 @@ class _DeviceCardState extends State<DeviceCard> {
                       child: Text(
                         [
                           widget.data.platform ?? '未知平台',
+                          if (widget.data.deviceModel?.isNotEmpty == true)
+                            widget.data.deviceModel!,
+                          if (widget.data.systemVersion?.isNotEmpty == true)
+                            '系统 ${widget.data.systemVersion}',
                           if (widget.data.lastSeen != null)
-                            '最近活跃 ${TimezoneService.formatDateTime(widget.data.lastSeen!)}',
+                            '最近登录 ${TimezoneService.formatDateTime(widget.data.lastSeen!)}',
                         ].join(' · '),
                         style: metaStyle,
                       ),

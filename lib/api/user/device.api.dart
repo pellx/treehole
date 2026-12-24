@@ -18,6 +18,8 @@ abstract final class DeviceApi {
           current: row['is_current'] as bool,
           status: row['status'] as String,
           platform: row['platform'] as String?,
+          deviceModel: row['device_model'] as String?,
+          systemVersion: row['system_version'] as String?,
           lastSeen: DateTime.tryParse(row['last_seen_at']?.toString() ?? ''),
         ),
     ];

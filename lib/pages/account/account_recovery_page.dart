@@ -27,17 +27,13 @@ class AccountRecoveryPage extends StatefulWidget {
 
 class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
   final _name = TextEditingController();
-  final _proof = TextEditingController();
   bool _registerMode = false;
   bool _submitting = false;
   String? _error;
-  RecoveryProfile? _profile;
   late RecoveryCandidate? _selected = widget.options.candidates.length == 1
       ? widget.options.candidates.single
       : null;
   bool get _bindFirst => !_registerMode;
-  bool get _direct => widget.options.direct && !_preview;
-  bool get _needsCode => !_preview && !_direct && _profile == null;
   bool get _preview => widget.options.preview;
   static const _accountHint = '该手机号无绑定账号，但您似乎曾经注册过\n';
 
@@ -45,17 +41,13 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
       !_submitting &&
       (_bindFirst
           ? !_preview &&
-                _selected != null &&
-                (_direct
-                    ? _selected!.profile != null
-                    : RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(_proof.text.trim()))
+                _selected != null
           : _name.text.isNotEmpty &&
                 PhoneAuthService.nicknameError(_name.text) == null);
 
   @override
   void dispose() {
     _name.dispose();
-    _proof.dispose();
     super.dispose();
   }
 
@@ -63,16 +55,13 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
     FocusScope.of(context).unfocus();
     setState(() {
       _registerMode = !_registerMode;
-      _proof.clear();
-      _profile = null;
       _error = null;
     });
   }
 
   Future<void> _finish() async {
     if (!_enabled) return;
-    final viewing = _bindFirst && _needsCode;
-    final failure = viewing ? '暂时无法查看旧账号，请重试。' : '未确认操作结果，请尝试用该手机号登录。';
+    final failure = '未确认操作结果，请尝试用该手机号登录。';
     FocusScope.of(context).unfocus();
     setState(() {
       _submitting = true;
@@ -80,17 +69,7 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
     });
     try {
       if (_bindFirst) {
-        if (viewing) {
-          _profile = await widget.flow.recoveryProfile(
-            _selected!.ref,
-            _proof.text.trim().toLowerCase(),
-          );
-          return;
-        }
-        await widget.flow.recover(
-          _selected!.ref,
-          _direct ? null : _proof.text.trim().toLowerCase(),
-        );
+        await widget.flow.recover(_selected!.ref);
       } else {
         await widget.flow.submit('', _name.text.trim());
       }
@@ -102,9 +81,7 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
         widget.onRestart();
         return;
       }
-      if (e.code == 'RECOVERY_CODE_INVALID') _profile = null;
       _error = switch (e.code) {
-        'RECOVERY_CODE_INVALID' => '找回码无效或已过期，请核对所选账号和手机号。',
         'NAME_TAKEN' => '昵称已被占用',
         _ => e.isNetwork ? failure : e.message,
       };
@@ -169,23 +146,18 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
         Text(
           _preview
               ? '测试号码仅可预览，不能绑定旧账号。'
-              : _direct || _profile != null
-              ? '请核对旧账号资料。确认绑定后，原有会话将退出。'
-              : '请联系管理员核验账号归属，获取一次性找回码。绑定后原有会话将退出。',
+              : '请选择要恢复的旧账号。确认绑定后，原有会话将退出。',
           style: TextStyle(
             fontSize: SmsTheme.field.suffixFontSize,
             color: colors.savedMeta,
           ),
         ),
       ],
-      if (!_bindFirst || _needsCode) ...[
-        if (_bindFirst) const SizedBox(height: 12),
+      if (!_bindFirst) ...[
         _buildBox(
           colors,
           child: TextField(
-            key: ValueKey(_bindFirst),
-            controller: _bindFirst ? _proof : _name,
-            obscureText: _bindFirst,
+            controller: _name,
             autocorrect: false,
             enableSuggestions: false,
             enabled: !_submitting,
@@ -196,7 +168,7 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
             ),
             decoration: InputDecoration(
               border: InputBorder.none,
-              hintText: _bindFirst ? '请输入一次性找回码' : '请输入新账号昵称',
+              hintText: '请输入新账号昵称',
               hintStyle: TextStyle(
                 fontSize: SmsTheme.field.nameHintFontSize,
                 color: colors.hintText,
@@ -207,9 +179,9 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
       ],
       const SizedBox(height: 24),
       SmsPrimaryButton(
-        label: _bindFirst ? (_needsCode ? '查看旧账号' : '绑定此账号') : '完成注册',
+        label: _bindFirst ? '绑定此账号' : '完成注册',
         secondaryLabel: _bindFirst && selected != null
-            ? '（${_profile?.name ?? selected.profile?.name ?? selected.label}）'
+            ? '（${selected.profile?.name ?? selected.label}）'
             : null,
         onPressed: _enabled ? _finish : null,
         loading: _submitting,
@@ -251,9 +223,7 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
               builder: (context, constraints) {
                 // 键盘、横屏或大字体压缩空间时，仍能滚动到输入框和提交按钮。
                 final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-                final minHeight =
-                    (_needsCode ? 530 : 440) *
-                    scale.clamp(1.0, double.infinity);
+                final minHeight = 440 * scale.clamp(1.0, double.infinity);
                 if (!_bindFirst || constraints.maxHeight < minHeight) {
                   return ListView(
                     padding: EdgeInsets.zero,
@@ -318,7 +288,7 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
     int index,
   ) {
     final selected = _selected == candidate;
-    final profile = (selected ? _profile : null) ?? candidate.profile;
+    final profile = candidate.profile;
     final metaStyle = TextStyle(
       fontSize: SmsTheme.field.suffixFontSize,
       color: colors.savedMeta,
@@ -336,8 +306,6 @@ class _AccountRecoveryPageState extends State<AccountRecoveryPage> {
                 FocusScope.of(context).unfocus();
                 setState(() {
                   _selected = candidate;
-                  _proof.clear();
-                  _profile = null;
                   _error = null;
                 });
               },

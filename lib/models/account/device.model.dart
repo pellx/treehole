@@ -5,6 +5,8 @@ typedef DeviceBinding = ({
   bool current,
   String status,
   String? platform,
+  String? deviceModel,
+  String? systemVersion,
   DateTime? lastSeen,
 });
 typedef DeviceAccount = ({int id, String name, bool current, String? avatar});
