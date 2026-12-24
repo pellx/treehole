@@ -2,7 +2,7 @@ class VersionInfo {
   /// 当前 app 版本号，与 pubspec.yaml 保持一致
   static const String currentVersion = '1.2.0';
 
-  final int id;
+  final String id;
   final String versionNumber;
   final String platform;
   final String title;
@@ -24,9 +24,10 @@ class VersionInfo {
 
   factory VersionInfo.fromJson(Map<String, dynamic> json) {
     return VersionInfo(
-      id: json['id'] as int? ?? 0,
+      id: _readId(json['id']),
       versionNumber:
-          (json['versionNumber'] ?? json['version_number'] ?? '') as String,
+          (json['versionNumber'] ?? json['version_number'] ?? json['version'] ?? '')
+              as String,
       platform: (json['platform'] ?? '') as String,
       title: (json['title'] ?? '') as String,
       log: (json['log'] ?? '') as String,
@@ -48,4 +49,10 @@ class VersionInfo {
     'download_url': downloadUrl,
     'release_date': releaseDate,
   };
+
+  static String _readId(Object? value) {
+    if (value is String && value.isNotEmpty) return value;
+    if (value is int) return value.toString();
+    return value?.toString() ?? '';
+  }
 }

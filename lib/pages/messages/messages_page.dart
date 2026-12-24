@@ -1,28 +1,35 @@
-import '../../services/messages/message_sync.service.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../debug/messages/dm_mock_chat_page.dart';
 import '../../debug/messages/dm_mock_data.dart';
+import '../../models/messages/conversation.model.dart';
 import '../../services/account/account_display.dart';
 import '../../services/account/session.service.dart';
 import '../../services/messages/dm.service.dart';
 import '../../services/messages/dm_inbox.service.dart';
 import '../../services/messages/dm_notification.service.dart';
+import '../../services/messages/message_sync.service.dart';
 import '../../services/realtime.service.dart';
+import '../../theme/common/app_colors.dart';
 import '../../theme/messages/dm_theme.dart';
 import '../../theme/messages/messages_theme.dart';
 import '../../widgets/app_app_bar.dart';
-import '../../widgets/app_bottom_sheet.dart';
+import '../../widgets/account/sms_primary_button.dart';
 import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_toast.dart';
 import '../../widgets/messages/dm_conversation_tile.dart';
 import '../../widgets/messages/message_inbox_shortcuts.dart';
+import '../../widgets/messages/message_refresh.dart';
+import '../../widgets/page_prompt.dart';
 import '../account/register_page.dart';
+import '../settings/notification_settings_page.dart';
+import '../settings/settings_navigation.dart';
 import 'dm_chat_page.dart';
+import 'dm_compose.dart';
+import 'inbox_actions.dart';
 import 'system_inbox_page.dart';
 
 class MessagesPage extends StatefulWidget {
@@ -38,74 +45,96 @@ class MessagesPage extends StatefulWidget {
   });
 
   @override
-  State<MessagesPage> createState() => _MessagesPageState();
+  MessagesPageState createState() => MessagesPageState();
 }
 
-class _MessagesPageState extends State<MessagesPage>
+class MessagesPageState extends State<MessagesPage>
     with WidgetsBindingObserver {
   DmService? _api;
-  final List<Map<String, dynamic>> _items = [];
   int? _userId;
+  final List<Map<String, dynamic>> _items = [];
+  Map<String, dynamic>? _security;
   Map<String, dynamic> _systemCounts = {};
   int _generation = 0;
-  bool _busy = false;
+  Future<void>? _loading;
   bool _initializing = true;
-  bool _openingSystemInbox = false;
   bool _failed = false;
-  bool _refreshPending = false;
-  StreamSubscription? _realtimeSubscription;
   bool _requiresLogin = false;
-  bool _notificationsEnabled = false;
+  bool _refreshPending = false;
+  bool _reportFailure = false;
+  bool _openingSystemInbox = false;
+  bool _composing = false;
+  bool _readingAll = false;
+  StreamSubscription? _realtimeSubscription;
+  var _refreshKey = GlobalKey<MessageRefreshState>();
 
-  /// 设置里的「消息模块测试」是否开启：开启后列表与聊天页全部走内存假数据。
+  // 保留调试开关：这里只走原有 DmMockData，不打开正式会话或同步数据。
   bool get _mock => kDebugMode && DmMockData.instance.enabled;
-
-  void _onMockChanged() {
-    if (!mounted) return;
-    setState(() {});
-  }
-
-  Map<String, dynamic>? _security;
-  Future<void> _refreshNotificationPermission() async {
-    try {
-      final enabled = await DmNotificationService.permissionEnabled();
-      if (mounted) setState(() => _notificationsEnabled = enabled == true);
-    } catch (_) {}
-  }
+  bool get _sessionPresent =>
+      widget.debugHasSession ?? SessionService.instance.current != null;
+  bool get _sessionGated =>
+      !_mock && (widget.api == null || widget.debugHasSession != null);
+  bool get _needsLogin => _sessionGated && !_sessionPresent;
+  late bool _wasMock;
+  bool _mockNoticesRead = false;
+  List<Map<String, dynamic>> get _all =>
+      _mock ? DmMockData.instance.conversations : _items;
+  List<Map<String, dynamic>> get _ordinary =>
+      _all
+          .where(
+            (item) =>
+                item['is_request'] != true &&
+                item['hidden'] != true &&
+                item['id'] != 0,
+          )
+          .toList()
+        ..sort(MessageSyncService.order);
 
   @override
   void initState() {
     super.initState();
+    _wasMock = _mock;
+    if (_needsLogin) {
+      _requiresLogin = true;
+      _initializing = false;
+    }
     _realtimeSubscription = RealtimeService.instance.dmEvents.listen((event) {
-      if (!mounted || _api == null || event.sessionId != _api!.sessionId) {
-        return;
-      }
+      if (!mounted || _mock || event.sessionId != _api?.sessionId) return;
       if (ModalRoute.of(context)?.isCurrent != true) return;
-      if (event.notify && widget.active) {
-        showAppToast(context, message: '收到一条新私信');
-      }
-      if (_busy) {
-        _refreshPending = true;
-        return;
-      }
-      _load(reset: true, silent: true);
+      // 全局提示由 MainShell 按消息设置统一处理，首页只同步列表。
+      unawaited(_load(silent: true));
     });
     WidgetsBinding.instance.addObserver(this);
     accountDisplayEpoch.addListener(_accountChanged);
     if (kDebugMode) DmMockData.instance.addListener(_onMockChanged);
-    unawaited(_refreshNotificationPermission());
     _scheduleReload();
   }
 
+  void _onMockChanged() {
+    if (!mounted) return;
+    if (_wasMock != _mock) {
+      _wasMock = _mock;
+      _accountChanged();
+    } else {
+      setState(() {});
+    }
+  }
+
   void _scheduleReload() {
+    if (_needsLogin) return;
+    final generation = _generation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (_busy) {
-        _refreshPending = true;
-      } else {
-        _load(reset: true, silent: true);
-      }
+      if (!mounted || generation != _generation) return;
+      unawaited(_load(silent: true));
+      if (!_mock) unawaited(DmNotificationService.refreshReminderStatus());
     });
+  }
+
+  void _clearItems() {
+    _items.clear();
+    _userId = null;
+    _security = null;
+    _systemCounts = {};
   }
 
   void _accountChanged() {
@@ -113,14 +142,16 @@ class _MessagesPageState extends State<MessagesPage>
     _generation++;
     _api?.close();
     _api = null;
+    final needsLogin = _needsLogin;
     setState(() {
-      _busy = false;
-      _initializing = true;
-      _items.clear();
-      _security = null;
-      _userId = null;
-      _systemCounts = {};
-      _refreshPending = false;
+      _clearItems();
+      _refreshKey = GlobalKey<MessageRefreshState>();
+      _loading = null;
+      _initializing = !needsLogin;
+      _failed = _refreshPending = false;
+      _requiresLogin = needsLogin;
+      _readingAll = _openingSystemInbox = _composing = false;
+      _mockNoticesRead = false;
     });
     _scheduleReload();
   }
@@ -128,9 +159,11 @@ class _MessagesPageState extends State<MessagesPage>
   @override
   void didUpdateWidget(covariant MessagesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) {
+    if (!identical(oldWidget.api, widget.api) ||
+        oldWidget.debugHasSession != widget.debugHasSession) {
+      _accountChanged();
+    } else if (widget.active && !oldWidget.active) {
       _scheduleReload();
-      unawaited(_refreshNotificationPermission());
     }
   }
 
@@ -138,323 +171,9 @@ class _MessagesPageState extends State<MessagesPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed &&
         ModalRoute.of(context)?.isCurrent == true) {
-      _load(reset: true, silent: true);
-      unawaited(_refreshNotificationPermission());
+      unawaited(_load(silent: true));
+      if (!_mock) unawaited(DmNotificationService.refreshReminderStatus());
     }
-  }
-
-  Future<void> _load({bool reset = false, bool silent = false}) async {
-    if (_mock) {
-      // 测试模式：数据完全来自内存，不初始化 DmService、不发任何请求。
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _initializing = false;
-          _failed = false;
-          _requiresLogin = false;
-        });
-      }
-      return;
-    }
-    if (_busy) return;
-    final generation = ++_generation;
-    setState(() {
-      _busy = true;
-      _failed = false;
-      _requiresLogin = false;
-    });
-    try {
-      if (reset && (!silent || _api == null)) {
-        _api?.close();
-        _api = null;
-        final local = widget.api == null ? await DmService.openLocal() : null;
-        final cachedAccount = local?.accountKey;
-        if (local != null) {
-          try {
-            final cached = await local.cachedConversations();
-            final summary = await local.cachedSummary();
-            if (mounted && generation == _generation && cached != null) {
-              setState(() {
-                _items
-                  ..clear()
-                  ..addAll(
-                    (cached['items'] as List).cast<Map<String, dynamic>>(),
-                  );
-                _security = cached['security'] as Map<String, dynamic>?;
-                _userId = cached['user_id'] as int?;
-                _systemCounts =
-                    summary?['counts'] as Map<String, dynamic>? ?? {};
-              });
-            }
-          } finally {
-            local.close();
-          }
-        } else {
-          setState(() {
-            _items.clear();
-            _security = null;
-            _userId = null;
-            _systemCounts = {};
-          });
-        }
-        final api = widget.api ?? await DmService.open();
-        if (!mounted || generation != _generation) {
-          api.close();
-          return;
-        }
-        if (cachedAccount != api.accountKey) {
-          setState(() {
-            _items.clear();
-            _security = null;
-            _userId = null;
-            _systemCounts = {};
-          });
-        }
-        _api = api;
-      }
-      if (!mounted || generation != _generation || _api == null) return;
-      final api = _api!;
-      final data = await api.conversations();
-      if (!mounted || generation != _generation) return;
-      final summary = data['counts'] != null ? data : await api.summary();
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _items.clear();
-        _security = null;
-        _userId = data['user_id'] as int;
-        _items.addAll((data['items'] as List).cast<Map<String, dynamic>>());
-        _security = data['security'] as Map<String, dynamic>?;
-        _systemCounts = summary['counts'] as Map<String, dynamic>;
-      });
-      if (widget.active && data['counts'] != null) {
-        final count = data['unread_count'] as int?;
-        if (count != null) {
-          DmInboxService.unread.value = count;
-          DmInboxService.hasUnread.value = count > 0;
-        }
-      }
-    } catch (error) {
-      if (mounted && generation == _generation) {
-        setState(() {
-          _failed = true;
-          _requiresLogin = error is DmException && error.requiresLogin;
-          if (_requiresLogin) {
-            _items.clear();
-            _security = null;
-            _userId = null;
-            _systemCounts = {};
-          }
-        });
-        if (!silent) showAppToast(context, message: error.toString());
-      }
-    } finally {
-      if (mounted && generation == _generation) {
-        setState(() {
-          _busy = false;
-          _initializing = false;
-        });
-        if (_refreshPending) {
-          _refreshPending = false;
-          _load(reset: true, silent: true);
-        }
-      }
-    }
-  }
-
-  Future<void> _openNotificationSettings() async {
-    try {
-      await DmNotificationService.openSystemNotificationSettings();
-      await _refreshNotificationPermission();
-    } catch (_) {
-      if (mounted) showAppToast(context, message: '无法打开通知设置');
-    }
-  }
-
-  Future<void> _login() async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => const RegisterPage()));
-    if (mounted) await _load(reset: true);
-  }
-
-  Future<void> _open(Map<String, dynamic> conversation) async {
-    if (_mock) {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) =>
-              DmMockChatPage(conversationId: conversation['id'] as int),
-        ),
-      );
-      if (mounted) setState(() {});
-      return;
-    }
-    if (_api == null || _userId == null) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DmChatPage(
-          api: _api!,
-          conversationId: conversation['id'] as int,
-          peerId: conversation['peer_user_id'] as int,
-          userId: _userId!,
-        ),
-      ),
-    );
-    if (mounted && widget.active) await _load(reset: true, silent: true);
-  }
-
-  Future<void> _openSystemInbox(String category, String title) async {
-    if (_mock) {
-      showAppToast(context, message: '测试模式下系统消息暂未接入');
-      return;
-    }
-    if (_openingSystemInbox || (_busy && _api == null)) return;
-    if (_api == null || _userId == null) {
-      if (!(widget.debugHasSession ??
-          SessionService.instance.current != null)) {
-        await _login();
-      } else {
-        showAppToast(context, message: '消息仍在加载，请稍后重试');
-        if (!_busy) unawaited(_load(reset: true, silent: true));
-      }
-      return;
-    }
-    final api = _api!;
-
-    setState(() => _openingSystemInbox = true);
-    Map<String, dynamic>? initialData;
-    var refreshOnOpen = false;
-    try {
-      initialData = await api.cachedInbox(category);
-      if (initialData == null || (initialData['items'] as List).isEmpty) {
-        initialData = await api.inbox(category);
-      } else {
-        refreshOnOpen = true;
-      }
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _openingSystemInbox = false);
-      showAppToast(context, message: error.toString());
-      return;
-    }
-    if (!mounted) return;
-    setState(() => _openingSystemInbox = false);
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => SystemInboxPage(
-          api: api,
-          category: category,
-          title: title,
-          initialData: initialData,
-          refreshOnOpen: refreshOnOpen,
-        ),
-      ),
-    );
-    if (mounted && widget.active) await _load(reset: true, silent: true);
-  }
-
-  Future<void> _create() async {
-    if (_mock) {
-      DmMockData.instance.spawnOutgoingRequest();
-      if (mounted) {
-        showAppToast(context, message: '已发送私信请求，等待对方接受');
-      }
-      return;
-    }
-    if (_busy || _api == null || _userId == null) return;
-    final peer = await showDialog<int>(
-      context: context,
-      builder: (_) => _PeerDialog(userId: _userId!),
-    );
-    if (peer == null || !mounted) return;
-    setState(() => _busy = true);
-    Map<String, dynamic>? conversation;
-    try {
-      final result = await _api!.startChat(peer);
-      conversation = result['conversation'] as Map<String, dynamic>;
-    } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-    if (mounted && conversation != null) {
-      await _open(conversation);
-    }
-  }
-
-  Future<void> _requests(List<Map<String, dynamic>> requests) async {
-    final target = await Navigator.of(context).push<Map<String, dynamic>>(
-      MaterialPageRoute(
-        builder: (context) => Scaffold(
-          appBar: AppBar(title: const Text('消息请求')),
-          body: requests.isEmpty
-              ? const Center(child: Text('暂无消息请求'))
-              : ListView.builder(
-                  itemCount: requests.length,
-                  itemBuilder: (context, i) => DmConversationTile(
-                    conversation: requests[i],
-                    isFirst: i == 0,
-                    onTap: () => Navigator.pop(context, requests[i]),
-                  ),
-                ),
-        ),
-      ),
-    );
-    if (mounted && target != null) await _open(target);
-  }
-
-  Future<void> _clearUnread() async {
-    final accountEpoch = accountDisplayEpoch.value;
-    final mock = _mock;
-    final confirmed = await showAppConfirmDialog(
-      context,
-      title: '一键已读',
-      message: '是否清除全部新消息提醒？',
-      confirmText: '清除',
-    );
-    if (!mounted || confirmed != true) return;
-    if (mock != _mock || accountEpoch != accountDisplayEpoch.value) return;
-    if (mock) {
-      DmMockData.instance.markAllRead();
-      if (mounted) showAppToast(context, message: '已清理未读消息');
-      return;
-    }
-    if (_busy || _api == null || _userId == null) return;
-    setState(() => _busy = true);
-    try {
-      await _api!.markAllRead();
-      if (!mounted) return;
-      setState(() {
-        for (final item in _items) {
-          item['unread_count'] = 0;
-        }
-        _systemCounts = {'announcement': 0, 'moderation': 0, 'reply': 0};
-      });
-      unawaited(DmInboxService.refresh());
-      showAppToast(context, message: '已清理未读消息');
-    } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-    if (mounted && widget.active) await _load(reset: true, silent: true);
-  }
-
-  void _showActions() {
-    showAppActionsSheet(
-      context: context,
-      actions: [
-        AppSheetAction(
-          icon: Icons.add_comment_outlined,
-          label: '发起私信',
-          onTap: () => _create(),
-        ),
-        AppSheetAction(
-          icon: Icons.refresh,
-          label: '刷新消息',
-          onTap: () => _load(reset: true, silent: true),
-        ),
-      ],
-    );
   }
 
   @override
@@ -468,103 +187,359 @@ class _MessagesPageState extends State<MessagesPage>
     super.dispose();
   }
 
+  bool _sameSession(int generation, DmService? api) =>
+      mounted &&
+      generation == _generation &&
+      identical(api, _api) &&
+      (api == null ||
+          widget.api != null ||
+          SessionService.instance.current?.id == api.sessionId);
+
+  Future<void> _openSettings() async {
+    final generation = _generation;
+    final api = _api;
+    await Navigator.of(
+      context,
+    ).push(topDownRoute<void>(const NotificationSettingsPage()));
+    if (!_sameSession(generation, api) || _mock) return;
+    // 设置内可能已解除拉黑，返回时不依赖离开首页期间的实时事件。
+    await Future.wait([
+      DmNotificationService.refreshReminderStatus(),
+      _load(silent: true),
+    ]);
+  }
+
+  Future<void> _notReady() async {
+    if (_requiresLogin || _needsLogin) {
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const RegisterPage()));
+      if (mounted) await _load();
+      return;
+    }
+    showAppToast(context, message: '消息仍在加载，请稍后重试');
+    if (_loading == null) unawaited(_load(silent: true));
+  }
+
+  Future<void> _open(Map<String, dynamic> conversation) async {
+    if (_mock) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              DmMockChatPage(conversationId: conversation['id'] as int),
+        ),
+      );
+      if (mounted) setState(() {});
+      return;
+    }
+    final generation = _generation;
+    final api = _api;
+    final userId = _userId;
+    if (api == null || userId == null) return _notReady();
+    if (!_sameSession(generation, api)) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DmChatPage(
+          api: api,
+          conversationId: conversation['id'] as int,
+          peerId: conversation['peer_user_id'] as int,
+          userId: userId,
+          initialConversation: conversation,
+        ),
+      ),
+    );
+    if (_sameSession(generation, api) && widget.active) {
+      await _load(silent: true);
+    }
+  }
+
+  /// 仅消息 tab 的底栏加号和首页菜单共用；新收件人沿用本次查找的草稿目标。
+  Future<void> compose() async {
+    if (_composing || _openingSystemInbox || !mounted) return;
+    if (_mock) {
+      DmMockData.instance.spawnOutgoingRequest();
+      showAppToast(context, message: '已发送私信请求，等待对方接受');
+      return;
+    }
+    final generation = _generation;
+    final api = _api;
+    final userId = _userId;
+    _composing = true;
+    try {
+      if (api == null || userId == null) {
+        await _notReady();
+        return;
+      }
+      if (!_sameSession(generation, api)) return;
+      final target = await showDmCompose(
+        context,
+        api: api,
+        userId: userId,
+        conversations: List.of(_items),
+      );
+      if (target == null ||
+          !_sameSession(generation, api) ||
+          _userId != userId) {
+        return;
+      }
+      await _open(target);
+    } finally {
+      if (mounted && generation == _generation) _composing = false;
+    }
+  }
+
+  Future<void> _pick(Widget page) async {
+    final generation = _generation;
+    final api = _api;
+    final navigator = Navigator.of(context);
+    final route = MaterialPageRoute<Map<String, dynamic>>(builder: (_) => page);
+    // 搜索和请求页使用本次打开时的快照，切号时不能让旧列表留在屏幕上。
+    void dismiss() {
+      if (route.isActive) navigator.removeRoute(route);
+    }
+
+    accountDisplayEpoch.addListener(dismiss);
+    Map<String, dynamic>? target;
+    try {
+      target = await navigator.push(route);
+    } finally {
+      accountDisplayEpoch.removeListener(dismiss);
+    }
+    if (target != null && _sameSession(generation, api)) await _open(target);
+  }
+
+  Future<void> _openSystemInbox(String category, String title) async {
+    if (_mock) {
+      showAppToast(context, message: '测试模式下系统消息暂未接入');
+      return;
+    }
+    if (_openingSystemInbox || _composing) return;
+    final generation = _generation;
+    final api = _api;
+    if (api == null || _userId == null) return _notReady();
+    if (!_sameSession(generation, api)) return;
+    setState(() => _openingSystemInbox = true);
+    Map<String, dynamic>? initialData;
+    var refreshOnOpen = false;
+    try {
+      initialData = await api.cachedInbox(category);
+      if (!_sameSession(generation, api)) return;
+      if (initialData == null || (initialData['items'] as List).isEmpty) {
+        initialData = await api.inbox(category);
+      } else {
+        refreshOnOpen = true;
+      }
+    } catch (error) {
+      if (mounted && _sameSession(generation, api)) {
+        showAppToast(
+          context,
+          message: error is DmException ? error.message : '消息加载失败，请稍后重试',
+        );
+      }
+      return;
+    } finally {
+      if (mounted && generation == _generation) {
+        setState(() => _openingSystemInbox = false);
+      }
+    }
+    if (!mounted || !_sameSession(generation, api) || !widget.active) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SystemInboxPage(
+          api: api,
+          category: category,
+          title: title,
+          initialData: initialData,
+          refreshOnOpen: refreshOnOpen,
+        ),
+      ),
+    );
+    if (_sameSession(generation, api) && widget.active) {
+      await _load(silent: true);
+    }
+  }
+
+  Future<void> _clearUnread() async {
+    if (_readingAll || _openingSystemInbox) return;
+    final generation = _generation;
+    final api = _api;
+    if (!_mock && (api == null || _userId == null)) return _notReady();
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '一键已读',
+      message: '将所有私信和通知标为已读？',
+      confirmText: '标为已读',
+    );
+    if (confirmed != true || _readingAll || !_sameSession(generation, api)) {
+      return;
+    }
+    if (_mock) {
+      _mockNoticesRead = true;
+      DmMockData.instance.markAllRead();
+      return;
+    }
+    if (api == null) return;
+    setState(() => _readingAll = true);
+    try {
+      await api.markAllRead();
+      if (!_sameSession(generation, api)) return;
+      setState(() {
+        for (var i = 0; i < _items.length; i++) {
+          _items[i] = {..._items[i], 'unread_count': 0};
+        }
+        _systemCounts = {};
+      });
+      DmInboxService.unread.value = 0;
+      DmInboxService.hasUnread.value = false;
+      // 注入的接口只访问自身数据，不能另外打开设备上的登录会话。
+      if (widget.api == null) unawaited(DmInboxService.refresh());
+      await _load(silent: true);
+    } catch (error) {
+      if (mounted && _sameSession(generation, api)) {
+        showAppToast(
+          context,
+          message: error is DmException ? error.message : '标为已读失败，请稍后重试',
+        );
+      }
+    } finally {
+      if (mounted && generation == _generation) {
+        setState(() => _readingAll = false);
+      }
+    }
+  }
+
+  Future<void> _showActions() async {
+    final generation = _generation;
+    final action = await showInboxActions(context);
+    if (!mounted || generation != _generation || action == null) return;
+    switch (action) {
+      case InboxAction.settings:
+        await _openSettings();
+      case InboxAction.compose:
+        await compose();
+      case InboxAction.search:
+        await _pick(MessageSearchPage(conversations: _ordinary));
+      case InboxAction.refresh:
+        await _refreshKey.currentState?.refresh();
+    }
+  }
+
+  Widget _buildLoginPrompt(CommonColors colors) {
+    final textColor = colors.onSurface;
+    final secondaryColor = colors.secondary;
+    return PagePrompt(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+        child: SizedBox(
+          width: 280,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.mail_outline_rounded, size: 48, color: textColor),
+              const SizedBox(height: 16),
+              Text(
+                '登录后查看消息',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: textColor,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '登录后即可查看私信和通知',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: secondaryColor),
+              ),
+              const SizedBox(height: 24),
+              SmsPrimaryButton(
+                key: const Key('messages-login'),
+                label: '登录/注册',
+                onPressed: _notReady,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    final messagesTheme = MessagesTheme.forBrightness(brightness);
+    final colors = Theme.of(context).extension<AppColors>()!.common;
+    if (_needsLogin || (_sessionGated && _requiresLogin)) {
+      return AppScaffold(
+        title: '消息',
+        backgroundColor: colors.background,
+        appBarBackgroundColor: colors.background,
+        appBarHeight: MessagesLayout.of(context).headerHeight - 4,
+        automaticallyImplyLeading: false,
+        body: _buildLoginPrompt(colors),
+      );
+    }
     final layout = MessagesLayout.of(context);
-    final showMock = _mock;
-    final all = showMock ? DmMockData.instance.conversations : _items;
-    final requests = all.where((c) => c['is_request'] == true).toList()
+    final headerHeight = layout.headerHeight - 4;
+    final counts = _mock
+        ? (_mockNoticesRead
+              ? const <String, dynamic>{}
+              : const {'reply': 3, 'announcement': 2, 'moderation': 1})
+        : _systemCounts;
+    final hasUnread =
+        counts.values.any((count) => count is int && count > 0) ||
+        _all.any((item) => Conversation(item).unreadCount > 0);
+    final requests = _all.where((c) => c['is_request'] == true).toList()
       ..sort(
         (a, b) => MessageSyncService.order(
           {...a, 'pinned': false},
           {...b, 'pinned': false},
         ),
       );
-    final visibleItems = all.where((c) => c['is_request'] != true).toList();
-    final hasRequestContent = requests.isNotEmpty;
-    final groupFallback = _failed ? '消息加载失败，请点击更多后重试' : null;
-    final requestGroup = <String, dynamic>{
-      'id': -1,
-      'last_message': hasRequestContent
-          ? requests.first['last_message']
-          : {'content': groupFallback ?? '在这里查看陌生人发来的私信'},
-      'unread_count': requests.fold<int>(
-        0,
-        (n, c) => n + (c['unread_count'] as int? ?? 0),
-      ),
-      if (hasRequestContent && requests.first['updated_at'] != null)
-        'updated_at': requests.first['updated_at'],
-    };
-    final hasSecurityContent = !showMock && _security != null;
-    final securityGroup = <String, dynamic>{
-      'id': -2,
-      'last_message': hasSecurityContent
-          ? _security
-          : {'content': groupFallback ?? '在这里查看登录和账号安全提醒'},
-      'unread_count': hasSecurityContent
-          ? (_systemCounts['security'] as int? ?? 0)
-          : 0,
-    };
-    visibleItems
-      ..add(requestGroup)
-      ..add(securityGroup)
-      ..sort((a, b) {
-        if (!hasRequestContent && !hasSecurityContent) {
-          final aGroup = a['id'] == -1 || a['id'] == -2;
-          final bGroup = b['id'] == -1 || b['id'] == -2;
-          if (aGroup && bGroup) return a['id'] == -1 ? -1 : 1;
-        }
-        return MessageSyncService.order(a, b);
-      });
-    final systemCounts = showMock
-        ? const <String, dynamic>{
-            'reply': 3,
-            'announcement': 2,
-            'moderation': 1,
-          }
-        : _systemCounts;
-    final selfUserId = showMock ? DmMockData.selfUserId : _userId;
+    final ordinary = _ordinary;
+    final fallback = _failed ? '消息加载失败，请点击更多后重试' : null;
+    final visible = [
+      ...ordinary.where((item) => item['pinned'] == true),
+      <String, dynamic>{
+        'id': -1,
+        'last_message':
+            requests
+                .map((item) => item['last_message'])
+                .whereType<Map>()
+                .firstOrNull ??
+            {'content': fallback ?? '在这里查看收到的消息请求'},
+        'unread_count': requests.fold<int>(
+          0,
+          (n, item) => n + Conversation(item).unreadCount,
+        ),
+      },
+      <String, dynamic>{
+        'id': -2,
+        'last_message': _security ?? {'content': fallback ?? '在这里查看登录和账号安全提醒'},
+        'unread_count': counts['security'] ?? 0,
+      },
+      ...ordinary.where((item) => item['pinned'] != true),
+    ];
     return AppScaffold(
       title: '消息',
-      backgroundColor: brightness == Brightness.dark
-          ? MessagesTheme.backgroundDark
-          : MessagesTheme.backgroundLight,
-      appBarBackgroundColor: brightness == Brightness.dark
-          ? MessagesTheme.headerBackgroundDark
-          : MessagesTheme.headerBackgroundLight,
-      appBarHeight: layout.headerHeight,
+      backgroundColor: colors.background,
+      appBarBackgroundColor: colors.background,
+      appBarHeight: headerHeight,
       automaticallyImplyLeading: false,
       leading: SizedBox(
         width: layout.bellWidth + 2 * layout.bellOffset,
-        child: IconButton(
-          style: MessagesTheme.actionStyle,
-          tooltip: _notificationsEnabled ? '消息通知已开启，打开系统设置' : '开启消息通知',
-          onPressed: _openNotificationSettings,
-          iconSize: MessagesTheme.notification.bellSize,
-          // 加宽点击区域使中心右移；仅下移图案，保留顶栏完整触控高度。
-          icon: Transform.translate(
-            offset: Offset(0, layout.bellOffset),
-            child: _notificationsEnabled
-                ? Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Icon(
-                        Icons.notifications,
-                        color: messagesTheme.notificationBellOnColor,
-                      ),
-                      Icon(
-                        Icons.check,
-                        size: MessagesTheme.notification.checkSize,
-                        color: messagesTheme.notificationCheckColor,
-                      ),
-                    ],
-                  )
-                : Icon(
-                    Icons.notifications_none,
-                    color: messagesTheme.notificationBellOffColor,
-                  ),
+        child: ValueListenableBuilder<bool>(
+          valueListenable: DmNotificationService.remindersEnabled,
+          builder: (context, enabled, _) => IconButton(
+            key: const Key('inbox-bell'),
+            tooltip: '消息设置',
+            onPressed: _openSettings,
+            style: MessagesTheme.actionStyle,
+            icon: Icon(
+              enabled
+                  ? Icons.notifications_rounded
+                  : Icons.notifications_off_outlined,
+              color: enabled ? colors.green : colors.trailingIcon,
+            ),
           ),
         ),
       ),
@@ -574,21 +549,21 @@ class _MessagesPageState extends State<MessagesPage>
           SizedBox(
             width: layout.actionWidth,
             child: IconButton(
+              key: const Key('read-all'),
               style: MessagesTheme.actionStyle,
-              tooltip: '一键清理未读',
-              onPressed: _clearUnread,
-              iconSize: MessagesTheme.actionIconSize,
+              tooltip: '一键已读',
+              onPressed: hasUnread && !_readingAll ? _clearUnread : null,
               icon: const Icon(Icons.done_all),
             ),
           ),
           SizedBox(
             width: layout.actionWidth,
             child: IconButton(
+              key: const Key('inbox-more'),
               style: MessagesTheme.actionStyle,
               tooltip: '更多消息操作',
               onPressed: _showActions,
-              iconSize: MessagesTheme.actionIconSize,
-              icon: const Icon(Icons.more_vert),
+              icon: const Icon(Icons.more_horiz_rounded),
             ),
           ),
           SizedBox(width: layout.actionInset),
@@ -596,36 +571,40 @@ class _MessagesPageState extends State<MessagesPage>
       ),
       body: Stack(
         children: [
-          RefreshIndicator(
-            onRefresh: () => _load(reset: true),
+          MessageRefresh(
+            key: _refreshKey,
+            headerHeight: headerHeight,
+            onRefresh: _load,
             child: ListView.builder(
+              primary: false,
               padding: EdgeInsets.zero,
-              physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: 1 + visibleItems.length,
+              itemCount: visible.length + 1,
               itemBuilder: (context, index) {
                 if (index == 0) {
-                  return MessageInboxShortcuts(
-                    counts: systemCounts,
-                    showUnread: selfUserId != null,
-                    onOpen:
-                        _openingSystemInbox ||
-                            (_busy && _api == null) ||
-                            _initializing
-                        ? null
-                        : _openSystemInbox,
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: MessageInboxShortcuts(
+                      counts: counts,
+                      showUnread: _mock || _userId != null,
+                      onOpen: _openingSystemInbox || _initializing
+                          ? null
+                          : _openSystemInbox,
+                    ),
                   );
                 }
-                final item = visibleItems[index - 1];
-                final (group, onTap) = switch (item['id']) {
+                final item = visible[index - 1];
+                final (key, group, onTap) = switch (item['id']) {
                   -1 => (
+                    'group-request',
                     const (
                       title: '消息请求',
                       icon: Icons.mark_email_unread_outlined,
                       badgeColor: Colors.orange,
                     ),
-                    () => _requests(requests),
+                    () => _pick(MessageRequestsPage(requests: requests)),
                   ),
                   -2 => (
+                    'group-security',
                     const (
                       title: '账号安全',
                       icon: Icons.security,
@@ -633,12 +612,10 @@ class _MessagesPageState extends State<MessagesPage>
                     ),
                     () => _openSystemInbox('security', '账号安全'),
                   ),
-                  _ => (
-                    null,
-                    (showMock || _api != null) ? () => _open(item) : null,
-                  ),
+                  _ => ('thread-${item['id']}', null, () => _open(item)),
                 };
                 return DmConversationTile(
+                  key: ValueKey(key),
                   conversation: item,
                   inboxLayout: layout,
                   group: group,
@@ -658,52 +635,114 @@ class _MessagesPageState extends State<MessagesPage>
       ),
     );
   }
-}
 
-class _PeerDialog extends StatefulWidget {
-  final int userId;
-  const _PeerDialog({required this.userId});
-  @override
-  State<_PeerDialog> createState() => _PeerDialogState();
-}
-
-class _PeerDialogState extends State<_PeerDialog> {
-  final _controller = TextEditingController();
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
+  // 只在切号或失效时释放 api。下拉和菜单共享在途请求，保留可见缓存；
+  // 同步途中收到实时变更则结束后再补拉一次。
+  Future<void> _load({bool silent = false}) {
+    final running = _loading;
+    if (running != null) {
+      if (silent) {
+        _refreshPending = true;
+      } else {
+        _reportFailure = true;
+      }
+      return running;
+    }
+    final generation = _generation;
+    _reportFailure = !silent;
+    return _loading = _loadInbox(generation).whenComplete(() {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loading = null;
+        _initializing = false;
+      });
+      if (_refreshPending) {
+        _refreshPending = false;
+        unawaited(_load(silent: true));
+      }
+    });
   }
 
-  void _submit() {
-    final id = int.tryParse(_controller.text);
-    if (id == null || id < 1 || id > 2147483647 || id == widget.userId) {
-      showAppToast(context, message: '请输入其他用户的有效 ID');
+  void _applyInbox(Map<String, dynamic> data, Map<String, dynamic>? summary) {
+    final items = MessageSyncService.rows(data['items']);
+    setState(() {
+      _items
+        ..clear()
+        ..addAll(items);
+      _security = data['security'] as Map<String, dynamic>?;
+      _userId = data['user_id'] as int?;
+      _systemCounts = summary?['counts'] as Map<String, dynamic>? ?? {};
+      _failed = _requiresLogin = false;
+    });
+  }
+
+  Future<void> _loadInbox(int generation) async {
+    if (_mock) return;
+    if (_needsLogin) {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _clearItems();
+          _failed = false;
+          _requiresLogin = true;
+        });
+      }
       return;
     }
-    Navigator.of(context).pop(id);
+    try {
+      if (_api == null) {
+        final local = widget.api == null ? await DmService.openLocal() : null;
+        if (local != null) {
+          try {
+            final cached = await local.cachedConversations();
+            final summary = await local.cachedSummary();
+            if (mounted && generation == _generation && cached != null) {
+              _applyInbox(cached, summary);
+            }
+          } finally {
+            local.close();
+          }
+        }
+        if (!mounted || generation != _generation) return;
+        final api = widget.api ?? await DmService.open();
+        if (!mounted || generation != _generation) {
+          api.close();
+          return;
+        }
+        if (local != null && local.accountKey != api.accountKey) {
+          setState(_clearItems);
+        }
+        _api = api;
+      }
+      final api = _api!;
+      final data = await api.conversations();
+      if (!_sameSession(generation, api)) return;
+      final summary = data['counts'] != null ? data : await api.summary();
+      if (!_sameSession(generation, api)) return;
+      _applyInbox(data, summary);
+      final count = data['unread_count'] as int?;
+      if (widget.active && data['counts'] != null && count != null) {
+        DmInboxService.unread.value = count;
+        DmInboxService.hasUnread.value =
+            count > 0 ||
+            _items.any((item) => Conversation(item).unreadCount > 0);
+      }
+    } catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _failed = true;
+        _requiresLogin = error is DmException && error.requiresLogin;
+        if (_requiresLogin) {
+          _api?.close();
+          _api = null;
+          _clearItems();
+        }
+      });
+      if (_reportFailure) {
+        showAppToast(
+          context,
+          message: error is DmException ? error.message : '消息加载失败，请稍后重试',
+        );
+      }
+    }
   }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('发起私信'),
-    content: TextField(
-      controller: _controller,
-      autofocus: true,
-      keyboardType: TextInputType.number,
-      inputFormatters: [
-        FilteringTextInputFormatter.digitsOnly,
-        LengthLimitingTextInputFormatter(10),
-      ],
-      decoration: const InputDecoration(labelText: '对方用户 ID'),
-      onSubmitted: (_) => _submit(),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
-      ),
-      FilledButton(onPressed: _submit, child: const Text('开始聊天')),
-    ],
-  );
 }

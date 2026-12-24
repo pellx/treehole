@@ -7,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../api/versions/versions.api.dart';
+import '../../api/core/api_config.dart';
 import '../../models/version_info.model.dart';
 import '../../theme/account/account_theme.dart';
 import '../../theme/common/app_colors.dart';
@@ -31,10 +32,20 @@ class _VersionDetailPageState extends State<VersionDetailPage> {
 
   Future<String?> _getApkUrl() async {
     final v = widget.version;
-    if (v.downloadUrl.isEmpty) return null;
-    final base = v.downloadUrl.endsWith('/')
-        ? v.downloadUrl
-        : '${v.downloadUrl}/';
+    if (!RegExp(r'^[0-9]+\.[0-9]+\.[0-9]+$').hasMatch(v.versionNumber)) {
+      return null;
+    }
+    final configured = v.downloadUrl.trim();
+    if (configured.isNotEmpty &&
+        Uri.tryParse(configured)?.path.toLowerCase().endsWith('.apk') == true) {
+      return configured;
+    }
+    final root = ApiConfig.apkReleaseBase.replaceFirst(RegExp(r'/+$'), '');
+    final base = configured.isEmpty
+        ? '$root/v${v.versionNumber}/'
+        : configured.endsWith('/')
+        ? configured
+        : '$configured/';
 
     if (Platform.isAndroid) {
       final info = await DeviceInfoPlugin().androidInfo;

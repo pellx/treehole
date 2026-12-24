@@ -26,15 +26,19 @@ void main() {
     expect(before, contains(greaterThan(0)));
     await tester.tap(find.byIcon(Icons.done_all));
     await tester.pumpAndSettle();
-    expect(find.text('是否清除全部新消息提醒？'), findsOneWidget);
+    expect(find.text('将所有私信和通知标为已读？'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(unread(), before);
     await tester.tap(find.byIcon(Icons.done_all));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('清除'));
+    await tester.tap(find.text('标为已读'));
     await tester.pumpAndSettle();
     expect(unread(), everyElement(0));
+    expect(
+      tester.widget<IconButton>(find.byKey(const Key('read-all'))).onPressed,
+      isNull,
+    );
     await tester.pump(const Duration(seconds: 2));
   });
 

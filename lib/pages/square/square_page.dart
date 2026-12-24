@@ -27,7 +27,33 @@ import '../search/search_page.dart';
 part 'square_page_state.dart';
 
 class SquarePage extends StatefulWidget {
-  const SquarePage({super.key});
+  const SquarePage({super.key, this.replyTarget});
+
+  /// 仅从消息推入的广场携带已验证的原帖及从它开始的可见列表。
+  final ({Post post, List<PostMeta> items, Key cardKey})? replyTarget;
+
+  static final _createdComments = StreamController<Comment>.broadcast(
+    sync: true,
+  );
+
+  static void notifyCommentCreated(Comment comment) {
+    if (comment.blocked ||
+        PostStorage.isPostHidden(comment.postId) ||
+        PostStorage.isCommentHidden(comment.id)) {
+      return;
+    }
+    final cached = PostStorage.getPost(comment.postId);
+    if (cached != null && !cached.comments.contains(comment.id)) {
+      // 普通广场输入框只保存了评论。先更新帖子索引，避免刷新时漏掉本次新增。
+      unawaited(
+        PostStorage.updatePostCommentIds(cached.id, [
+          ...cached.comments,
+          comment.id,
+        ]).catchError((Object _) {}),
+      );
+    }
+    _createdComments.add(comment);
+  }
 
   @override
   State<SquarePage> createState() => SquarePageState();
@@ -144,18 +170,15 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
                   _posts
                       .map(
                         (p) => PostCard(
-                          key: ValueKey(p.id),
+                          key: p.id == _replyAnchor?.id
+                              ? widget.replyTarget!.cardKey
+                              : ValueKey(p.id),
                           post: p,
                           comments: _comments[p.id] ?? [],
                           onNeedCommentRefresh: () =>
                               _onNeedCommentRefresh(p.id),
                           onRefreshPost: () => _refreshSinglePost(p),
-                          onCommentCreated: (cmt) {
-                            setState(() {
-                              _comments[p.id] ??= [];
-                              _comments[p.id] = [..._comments[p.id]!, cmt];
-                            });
-                          },
+                          onCommentCreated: SquarePage.notifyCommentCreated,
                         ),
                       )
                       .toList(),
@@ -244,8 +267,7 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
                         width: SquareRefreshTheme.indicator.size,
                         height: SquareRefreshTheme.indicator.size,
                         child: CircularProgressIndicator(
-                          strokeWidth:
-                              SquareRefreshTheme.indicator.strokeWidth,
+                          strokeWidth: SquareRefreshTheme.indicator.strokeWidth,
                           color: colors.common.green,
                         ),
                       )
@@ -276,6 +298,11 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
           color: topBarBg,
           child: Row(
             children: [
+              if (widget.replyTarget != null)
+                SizedBox.square(
+                  dimension: SquareTopBarTheme.tab.height,
+                  child: const BackButton(),
+                ),
               Expanded(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -288,8 +315,7 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
                         onTap: () => _onCategoryTap(index),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal:
-                                SquareTopBarTheme.itemHorizontalPadding,
+                            horizontal: SquareTopBarTheme.itemHorizontalPadding,
                           ),
                           alignment: Alignment.bottomCenter,
                           child: Column(
@@ -301,15 +327,16 @@ class SquarePageState extends State<SquarePage> with SquarePageStateMixin {
                                   fontSize: SquareTopBarTheme.tab.fontSize,
                                   fontWeight: selected
                                       ? SquareTopBarTheme.tab.selectedFontWeight
-                                      : SquareTopBarTheme.tab.unselectedFontWeight,
+                                      : SquareTopBarTheme
+                                            .tab
+                                            .unselectedFontWeight,
                                   color: selected
                                       ? colors.common.green
                                       : onSurface.withValues(alpha: 0.7),
                                 ),
                               ),
                               SizedBox(
-                                height:
-                                    SquareTopBarTheme.indicator.topSpacing,
+                                height: SquareTopBarTheme.indicator.topSpacing,
                               ),
                               Container(
                                 width: SquareTopBarTheme.indicator.width,

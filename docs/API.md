@@ -694,7 +694,7 @@ Turnstile 同理：首次 `siteverify` 成功后服务端缓存约 5 分钟，�
 ```json
 {
   "user_display_id": "昵称",
-  "avatar_url": "https://www.leisure.xin:33433/user-icon/<uuid>.jpg",
+  "avatar_url": "https://tree.leisure.xin/resources/media/user-icon/<uuid>.jpg",
   "display_id_changed_at": "2026-07-01T12:00:00.000Z",
   "token_reset_at": "2026-05-01T12:00:00.000Z",
   "primary_device_id": 5,
@@ -2103,7 +2103,7 @@ GET /node/file-processor/convert/2webp/photo/1.png
         "user_id": 9,
         "user_display_id": "对方",
         "avatar_filename": "0f0e...c1.jpg",
-        "avatar_url": "https://www.leisure.xin:33433/user-icon/0f0e...c1.jpg"
+        "avatar_url": "https://tree.leisure.xin/resources/media/user-icon/0f0e...c1.jpg"
       },
       "self": { "user_id": 7, "user_display_id": "我", "avatar_filename": null, "avatar_url": null },
       "pinned": false,
@@ -2733,7 +2733,7 @@ GET /node/file-processor/convert/2webp/photo/1.png
 **响应** `200`
 
 ```json
-{ "avatar_url": "https://www.leisure.xin:33433/user-icon/0f0e...c1.jpg" }
+{ "avatar_url": "https://tree.leisure.xin/resources/media/user-icon/0f0e...c1.jpg" }
 ```
 
 `avatar_url` 同时出现在 [7. POST /user/profile](#7-post-userprofile) 与私信的 `peer` / `self` 中；未上传或审核未通过为 `null`。
@@ -3497,7 +3497,8 @@ LLM 二次审核 → 若未通过拦截
 | `LLM_MODERATION_TEXT_MODEL` | 文本审核模型，默认 `Qwen/Qwen2.5-7B-Instruct` |
 | `LLM_MODERATION_IMAGE_MODEL` | 图片审核模型，默认 `Qwen/Qwen3-VL-8B-Instruct` |
 | `LLM_MODERATION_TIMEOUT_MS` | LLM 审核超时（毫秒），默认 `15000` |
-| `IMG_BASE_URL` | 图片/头像对外基址，默认 `https://www.leisure.xin:33433`；`avatar_url` = 该值 + `/user-icon/<uuid>.jpg` |
+| `PUBLIC_MEDIA_BASE_URL` | 图片和头像公开基址，默认 `https://tree.leisure.xin/resources/media`；`avatar_url` = 该值 + `/user-icon/<uuid>.jpg` |
+| `PUBLIC_FILES_BASE_URL` | 普通附件公开基址，默认 `https://tree.leisure.xin/resources/files` |
 | `AVATAR_STORAGE_DIR` | 头像正式目录，默认 `/var/www/img/user-icon` |
 | `AVATAR_REVIEW_DIR` | 头像送审临时目录，默认 `/var/www/img/pre-upload/avatar-review` |
 | `LOG_DIR` | 日志文件目录，默认 `/var/www/logs` |

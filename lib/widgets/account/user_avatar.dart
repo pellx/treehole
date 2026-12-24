@@ -39,7 +39,7 @@ class UserAvatar extends StatelessWidget {
     if (url == null || url!.isEmpty) return _fallback();
     if (TestAccess.enabled) {
       final uri = Uri.tryParse(url!);
-      if (uri == null || !uri.path.startsWith('/user-icon/')) {
+      if (uri == null || !uri.path.startsWith('/resources/media/user-icon/')) {
         return _fallback();
       }
       final target = Uri.parse(TestAccess.origin).replace(path: uri.path);

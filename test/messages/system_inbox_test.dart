@@ -46,6 +46,19 @@ class InboxFake implements DmService {
 }
 
 void main() {
+  void expectUnread(WidgetTester tester, bool unread) {
+    final row = find.byKey(const Key('notice-moderation-8'));
+    expect(row, findsOneWidget);
+    final dot = find.descendant(of: row, matching: find.byType(Badge));
+    expect(dot, unread ? findsOneWidget : findsNothing);
+    if (unread) expect(tester.widget<Badge>(dot).isLabelVisible, isTrue);
+    final readAll = find.byKey(const Key('notice-read-all-moderation'));
+    expect(
+      tester.widget<IconButton>(readAll).onPressed,
+      unread ? isNotNull : isNull,
+    );
+  }
+
   testWidgets('system list remains unread until a message is opened', (
     tester,
   ) async {
@@ -56,8 +69,10 @@ void main() {
         home: SystemInboxPage(api: api, category: 'moderation', title: '审核与举报'),
       ),
     );
-    expect(find.text('暂无审核与举报'), findsNothing);
+    expect(find.text('暂无通知'), findsNothing);
     await tester.pumpAndSettle();
+    expect(find.text('通知'), findsOneWidget);
+    expectUnread(tester, true);
     expect(api.reads, isEmpty);
     expect(find.text('审核结果通知'), findsOneWidget);
     await tester.tap(find.text('审核结果通知'));
@@ -66,7 +81,7 @@ void main() {
     expect(find.byType(SelectableText), findsOneWidget);
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
+    expectUnread(tester, false);
   });
 
   Future<InboxFake> openWithPendingRead(WidgetTester tester) async {
@@ -92,10 +107,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
     expect(find.text(api.title), findsOneWidget);
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isTrue);
+    expectUnread(tester, true);
     api.readGate!.complete();
     await tester.pumpAndSettle();
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
+    expectUnread(tester, false);
     expect(find.text(api.title), findsOneWidget);
     expect(api.reads, ['8/read']);
   });
@@ -111,38 +126,39 @@ void main() {
     expect(find.text(api.title), findsNothing);
     api.readGate!.complete();
     await tester.pumpAndSettle();
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
+    expectUnread(tester, false);
     api.listGate!.complete();
     await tester.pumpAndSettle();
     expect(find.text(api.title), findsOneWidget);
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
+    expectUnread(tester, false);
     await tester.tap(find.text(api.title));
     await tester.pumpAndSettle();
     expect(api.reads, ['8/read']);
   });
 
-  testWidgets('reopening shares a pending read and allows retry after failure', (
-    tester,
-  ) async {
-    final api = await openWithPendingRead(tester);
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(api.title));
-    await tester.pumpAndSettle();
-    expect(api.reads, ['8/read']);
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
-    api.readGate!.completeError(const DmException('网络异常'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isTrue);
-    api.readGate = null;
-    await tester.tap(find.text(api.title));
-    await tester.pumpAndSettle();
-    expect(api.reads, ['8/read', '8/read']);
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
-    expect(tester.widget<Badge>(find.byType(Badge)).isLabelVisible, isFalse);
-  });
+  testWidgets(
+    'reopening shares a pending read and allows retry after failure',
+    (tester) async {
+      final api = await openWithPendingRead(tester);
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(api.title));
+      await tester.pumpAndSettle();
+      expect(api.reads, ['8/read']);
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      api.readGate!.completeError(const DmException('网络异常'));
+      await tester.pumpAndSettle();
+      expectUnread(tester, true);
+      api.readGate = null;
+      await tester.tap(find.text(api.title));
+      await tester.pumpAndSettle();
+      expect(api.reads, ['8/read', '8/read']);
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      expectUnread(tester, false);
+    },
+  );
 
   testWidgets('prefetched replies are visible on the first frame', (
     tester,
@@ -157,14 +173,21 @@ void main() {
           title: '帖子回复',
           initialData: const {
             'items': [
-              {'id': 3, 'title': '新回复', 'content': '立即显示', 'is_read': false},
+              {
+                'id': 3,
+                'post_id': 57,
+                'title': '新回复',
+                'content': '立即显示',
+                'is_read': false,
+              },
             ],
             'next_before_id': null,
           },
         ),
       ),
     );
-    expect(find.text('新回复'), findsOneWidget);
-    expect(find.text('暂无帖子回复'), findsNothing);
+    expect(find.text('有人匿名回复你的帖子'), findsOneWidget);
+    expect(find.text('立即显示'), findsOneWidget);
+    expect(find.text('暂无回复通知'), findsNothing);
   });
 }

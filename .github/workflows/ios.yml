@@ -4,111 +4,150 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Explicit marketing version (for example 1.1.2)'
+        description: 'Marketing version, for example 1.2.0'
         required: true
         type: string
+  push:
+    tags:
+      - 'v*.*.*'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-release
+  group: ios-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: macos-latest
+  build-and-upload:
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ssh-key: ${{ secrets.GITHUB_DEPLOY_KEY }}
+          persist-credentials: false
+          ssh-strict: true
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          channel: stable
           cache: true
+
+      - name: Check Apple toolchain
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcodebuild -version
+          xcrun --find xcodebuild
 
       - name: Inject local.dart
         env:
           LOCAL_DART: ${{ secrets.LOCAL_DART_CONTENT }}
         run: |
+          set -euo pipefail
+          test -n "$LOCAL_DART"
           mkdir -p lib/config
-          echo "$LOCAL_DART" > lib/config/local.dart
+          printf '%s' "$LOCAL_DART" > lib/config/local.dart
 
       - name: Validate release configuration
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          python3 .github/check_ios_release.py config
+          RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
+        run: python3 .github/check_ios_release.py config
 
       - name: Install Apple certificate
         env:
           P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
         run: |
-          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
-          P12_PATH=$RUNNER_TEMP/cert.p12
+          set -euo pipefail
+          test -n "$P12_BASE64"
+          test -n "$P12_PASSWORD"
+          keychain="$RUNNER_TEMP/treehole-signing.keychain-db"
+          p12="$RUNNER_TEMP/treehole-signing.p12"
 
-          echo -n "$P12_BASE64" | base64 --decode -o "$P12_PATH"
-          openssl pkcs12 -in "$P12_PATH" -clcerts -nokeys -passin env:P12_PASSWORD -out "$RUNNER_TEMP/signing-cert.pem"
-          openssl x509 -in "$RUNNER_TEMP/signing-cert.pem" -noout -checkend 0
-
-          security create-keychain -p "actions" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "actions" "$KEYCHAIN_PATH"
-          security import "$P12_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "actions" "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$p12"
+          security create-keychain -p actions "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p actions "$keychain"
+          security import "$p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions "$keychain"
+          security list-keychain -d user -s "$keychain"
 
       - name: Install provisioning profile
         env:
           PROVISION_BASE64: ${{ secrets.IOS_MOBILE_PROVISION_BASE64 }}
         run: |
-          PP_PATH=$RUNNER_TEMP/treehole_app_store.mobileprovision
-          echo -n "$PROVISION_BASE64" | base64 --decode -o "$PP_PATH"
+          set -euo pipefail
+          test -n "$PROVISION_BASE64"
+          profile="$RUNNER_TEMP/treehole-app-store.mobileprovision"
+          printf '%s' "$PROVISION_BASE64" | base64 --decode > "$profile"
+          security cms -D -i "$profile" > "$RUNNER_TEMP/treehole-profile.plist"
+          python3 .github/check_ios_release.py profile "$RUNNER_TEMP/treehole-profile.plist"
 
-          security cms -D -i "$PP_PATH" > "$RUNNER_TEMP/profile.plist"
-          python3 .github/check_ios_release.py profile "$RUNNER_TEMP/profile.plist"
-
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/
+          profiles="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$profiles"
+          cp "$profile" "$profiles/treehole-app-store.mobileprovision"
 
       - name: Install dependencies
         run: |
-          flutter pub get
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
           cd ios
-          pod install
+          pod install --repo-update
 
       - name: Build IPA
-        run: flutter build ipa --export-options-plist=ios/ExportOptions.plist --release
+        run: |
+          set -euo pipefail
+          flutter build ipa \
+            --export-options-plist=ios/ExportOptions.plist \
+            --release
 
       - name: Verify IPA metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
         run: python3 .github/check_ios_release.py ipa
 
+      - name: Locate IPA
+        id: ipa
+        shell: bash
+        run: |
+          set -euo pipefail
+          ipa_path=(build/ios/ipa/*.ipa)
+          test "${#ipa_path[@]}" -eq 1
+          echo "path=${ipa_path[0]}" >> "$GITHUB_OUTPUT"
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: treehole-ios-ipa
+          name: treehole-ios-ipa-${{ github.run_number }}
           path: build/ios/ipa/*.ipa
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload to TestFlight
-        env:
-          API_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
-          API_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
-          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        uses: Apple-Actions/upload-testflight-build@v5
+        with:
+          app-type: ios
+          app-path: ${{ steps.ipa.outputs.path }}
+          issuer-id: ${{ secrets.APPLE_ISSUER_ID }}
+          api-key-id: ${{ secrets.APPLE_KEY_ID }}
+          api-private-key: ${{ secrets.APPLE_API_KEY_P8 }}
+          backend: AppStoreAPI
+          wait-for-processing: false
+
+      - name: Clean signing materials
+        if: ${{ always() }}
+        shell: bash
         run: |
-          mkdir -p "$HOME/.private_keys"
-          echo -n "$API_KEY_P8" | base64 --decode -o "$HOME/.private_keys/AuthKey_${API_KEY_ID}.p8"
-
-          xcrun altool --validate-app \
-            --type ios \
-            --file build/ios/ipa/*.ipa \
-            --apiKey "$API_KEY_ID" \
-            --apiIssuer "$API_ISSUER_ID"
-
-          xcrun altool --upload-app \
-            --type ios \
-            --file build/ios/ipa/*.ipa \
-            --apiKey "$API_KEY_ID" \
-            --apiIssuer "$API_ISSUER_ID"
+          set +e
+          security delete-keychain "$RUNNER_TEMP/treehole-signing.keychain-db" >/dev/null 2>&1
+          rm -f "$RUNNER_TEMP/treehole-signing.p12" \
+            "$RUNNER_TEMP/treehole-app-store.mobileprovision" \
+            "$RUNNER_TEMP/treehole-profile.plist" \
+            "$HOME/Library/MobileDevice/Provisioning Profiles/treehole-app-store.mobileprovision"
+          rm -rf "$HOME/.private_keys" "$HOME/.appstoreconnect/private_keys"
+          rm -f lib/config/local.dart

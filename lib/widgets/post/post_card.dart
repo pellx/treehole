@@ -28,6 +28,7 @@ import '../../theme/post/post_card_theme.dart';
 import '../app_bottom_sheet.dart';
 import '../app_toast.dart';
 import 'image_overlay.dart';
+import 'report_reason_dialog.dart';
 
 class PostCard extends StatefulWidget {
   final Post post;
@@ -35,6 +36,8 @@ class PostCard extends StatefulWidget {
   final VoidCallback? onNeedCommentRefresh;
   final Future<void> Function()? onRefreshPost;
   final void Function(Comment comment)? onCommentCreated; // 评论成功后直接插入
+  final Future<DmService> Function() openDm;
+
   const PostCard({
     super.key,
     required this.post,
@@ -42,6 +45,7 @@ class PostCard extends StatefulWidget {
     this.onNeedCommentRefresh,
     this.onRefreshPost,
     this.onCommentCreated,
+    this.openDm = DmService.open,
   });
 
   @override
@@ -50,24 +54,73 @@ class PostCard extends StatefulWidget {
 
 class _PostCardState extends State<PostCard> {
   bool _openingDm = false;
+  int _accountRevision = 0;
+  ({int postId, int? commentId})? _actionTarget;
 
-  Future<void> _messageAuthor() async {
-    if (_openingDm) return;
+  Iterable<Comment> get _visibleComments =>
+      widget.comments.where((c) => !PostStorage.isCommentHidden(c.id));
+
+  bool _canMessageComment(Comment comment) =>
+      comment.id > 0 &&
+      comment.postId > 0 &&
+      comment.postId == widget.post.id &&
+      !comment.blocked &&
+      comment.displayAuthor.isNotEmpty;
+
+  Widget _authorMenu(Widget Function(bool expanded) builder, {Comment? comment}) {
+    final postId = widget.post.id;
+    final commentId = comment?.id;
+    final revision = _accountRevision;
+    final author = comment?.displayAuthor ?? widget.post.displayAuthor;
+    return _MessageAuthorButton(
+      // 署名变化、卡片复用或切号时，一并丢弃展开状态和旧菜单回调。
+      key: ValueKey((postId, commentId, revision, author)),
+      author: author,
+      onMessage: () => _messageAuthor(postId, commentId, revision),
+      builder: builder,
+    );
+  }
+
+  Future<void> _messageAuthor(int postId, int? commentId, int revision) async {
+    bool sourceVisible() {
+      if (!mounted ||
+          widget.post.id != postId ||
+          PostStorage.isPostHidden(postId)) {
+        return false;
+      }
+      if (commentId == null) return widget.post.displayAuthor.isNotEmpty;
+      return _visibleComments
+          .take(_commentsShowCount)
+          .any((c) => c.id == commentId && _canMessageComment(c));
+    }
+
+    bool current() => revision == _accountRevision && sourceVisible();
+
+    if (_openingDm || !current()) return;
     _openingDm = true;
     DmService? api;
     try {
       try {
-        api = await DmService.open();
+        api = await widget.openDm();
       } on DmException catch (error) {
-        if (!error.requiresLogin || !mounted) rethrow;
-        await Navigator.of(
+        if (!error.requiresLogin) rethrow;
+        // 会话校验过期时可能已经清空了旧账号；只有未登录时才引导登录。
+        if (!mounted || CredentialStorage.current != null || !sourceVisible()) {
+          return;
+        }
+        final loggedIn = await Navigator.of(
           context,
-        ).push(MaterialPageRoute(builder: (_) => const RegisterPage()));
-        if (!mounted) return;
-        api = await DmService.open();
+        ).push<bool>(MaterialPageRoute(builder: (_) => const RegisterPage()));
+        if (loggedIn != true || !mounted) return;
+        revision = _accountRevision;
+        if (!current()) return;
+        api = await widget.openDm();
       }
-      final result = await api.fromPost(widget.post.id);
-      if (!mounted) return;
+      if (!current()) return;
+      final result = commentId == null
+          ? await api.fromPost(postId)
+          : await api.fromComment(commentId);
+      if (!mounted || !current()) return;
       final conversation = result['conversation'] as Map<String, dynamic>;
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -76,11 +129,15 @@ class _PostCardState extends State<PostCard> {
             conversationId: conversation['id'] as int,
             peerId: conversation['peer_user_id'] as int,
             userId: result['user_id'] as int,
+            initialConversation: conversation,
+            fromAuthor: true,
           ),
         ),
       );
     } catch (error) {
-      if (mounted) showAppToast(context, message: error.toString());
+      if (mounted && current()) {
+        showAppToast(context, message: error.toString());
+      }
     } finally {
       api?.close();
       _openingDm = false;
@@ -90,7 +147,6 @@ class _PostCardState extends State<PostCard> {
   bool _expanded = false; // 正文是否展开
   bool _hasBeenExpanded = false; // 是否曾经被展开过
   int _commentsShowCount = PostCardTheme.comment.maxShown; // 当前展开的回复数
-  int? _expandedAuthorId; // 当前展开的回复署名 ID
   OverlayEntry? _commentOverlay; // 评论输入浮层
   final _commentController = TextEditingController();
   final _commentFocusNode = FocusNode();
@@ -119,7 +175,31 @@ class _PostCardState extends State<PostCard> {
     _commentFocusNode.addListener(_onCommentFocusChanged);
   }
 
+  @override
+  void didUpdateWidget(covariant PostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _checkActionTarget();
+  }
+
+  // 卡片复用、回复被移除或隐藏后，旧菜单的回调也随高亮一起失效。
+  void _checkActionTarget() {
+    final target = _actionTarget;
+    if (target == null) return;
+    if (widget.post.id != target.postId ||
+        PostStorage.isPostHidden(target.postId) ||
+        (target.commentId != null &&
+            !_visibleComments
+                .take(_commentsShowCount)
+                .any((c) => c.id == target.commentId))) {
+      _actionTarget = null;
+    }
+  }
+
   void _accountChanged() {
+    setState(() {
+      _accountRevision++;
+      _actionTarget = null;
+    });
     _dismissCommentOverlay();
     _commentController.removeListener(_onCommentTextChanged);
     _commentController.clear();
@@ -130,7 +210,7 @@ class _PostCardState extends State<PostCard> {
   void _visibilityChanged() {
     if (!mounted) return;
     if (PostStorage.isPostHidden(widget.post.id)) _dismissCommentOverlay();
-    setState(() {});
+    setState(_checkActionTarget);
   }
 
   void _onCommentFocusChanged() {
@@ -234,14 +314,8 @@ class _PostCardState extends State<PostCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: pc.cardBorder,
-                width: PostCardTheme.card.borderWidth,
-              ),
-              borderRadius: BorderRadius.circular(PostCardTheme.card.borderRadius),
-            ),
+          _postFrame(
+            pc,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -275,6 +349,11 @@ class _PostCardState extends State<PostCard> {
                       ),
                   ],
                 ),
+                if (_actionTarget == (postId: post.id, commentId: null))
+                  _actionHighlight(
+                    colors,
+                    ValueKey('action-highlight-post-${post.id}'),
+                  ),
                 _idWidget(post, pc),
               ],
             ),
@@ -285,8 +364,60 @@ class _PostCardState extends State<PostCard> {
             child: _dateRow(colors, isLong, remaining),
           ),
           SizedBox(height: PostCardTheme.dateRow.bottomSpacing),
-          if (widget.comments.isNotEmpty) _commentSection(colors, primary),
+          if (widget.comments.isNotEmpty) _commentSection(colors),
         ],
+      ),
+    );
+  }
+
+  Widget _postFrame(PostCardColors pc, {required Widget child}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: () {
+        if (_commentOverlay == null) _onComment();
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(
+            color: pc.cardBorder,
+            width: PostCardTheme.card.borderWidth,
+          ),
+          borderRadius: BorderRadius.circular(PostCardTheme.card.borderRadius),
+        ),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _actionHighlight(AppColors colors, Key key, {bool comment = false}) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final accent = dark
+        ? colors.common.accentText.withValues(alpha: 1)
+        : colors.common.expandIconActive;
+    // 原卡框占用 Stack 外的边宽。回复行没有行间距，只向左右留白延伸。
+    final dx = comment
+        ? LayoutTheme.spacing.paddingSm / 2
+        : PostCardTheme.card.borderWidth;
+    final dy = comment ? 0.0 : PostCardTheme.card.borderWidth;
+    return Positioned.fill(
+      key: const ValueKey('action-outline'),
+      left: -dx,
+      right: -dx,
+      top: -dy,
+      bottom: -dy,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          key: key,
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: dark ? 0.18 : 0.10),
+            border: Border.all(color: accent, width: comment ? 1.5 : 2.2),
+            borderRadius: BorderRadius.circular(
+              comment
+                  ? PostCardTheme.comment.bgRadius
+                  : PostCardTheme.card.borderRadius,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -303,7 +434,7 @@ class _PostCardState extends State<PostCard> {
         post: post,
         primary: primary,
         colors: colors,
-        onMessageAuthor: _messageAuthor,
+        wrapAuthor: (child) => _authorMenu((_) => child),
       ),
     );
   }
@@ -497,11 +628,9 @@ class _PostCardState extends State<PostCard> {
   }
 
   // 回复区域：无边框，默认折叠显示前 commentMaxShown 条，末尾有展开/收起文字按钮
-  Widget _commentSection(AppColors colors, Color primary) {
+  Widget _commentSection(AppColors colors) {
     final pc = colors.postCard;
-    final all = widget.comments
-        .where((c) => !PostStorage.isCommentHidden(c.id))
-        .toList();
+    final all = _visibleComments.toList();
     final showMore = all.length > _commentsShowCount;
     final hasMinus = _commentsShowCount > PostCardTheme.comment.maxShown;
     final visible = all.take(_commentsShowCount).toList();
@@ -528,11 +657,9 @@ class _PostCardState extends State<PostCard> {
         Padding(
           key: ValueKey('cmt_${visible[i].id}'),
           padding: EdgeInsets.only(bottom: PostCardTheme.comment.verticalPadding),
-          child: _commentRow(
-            visible[i],
-            colors,
-            primary,
-            _expandedAuthorId == visible[i].id,
+          child: LayoutBuilder(
+            builder: (ctx, constraints) =>
+                _commentRow(ctx, visible[i], colors, constraints.maxWidth),
           ),
         ),
       );
@@ -959,17 +1086,23 @@ class _PostCardState extends State<PostCard> {
   String _dateOnlyTransform(String dateStr) =>
       TimezoneService.format(dateStr, showTime: false);
 
-  // 单条回复行：[时间] 内容(单行截断) [署名]
+  // 单条回复行：[时间] 内容 [署名]
   Widget _commentRow(
+    BuildContext rowContext,
     Comment comment,
     AppColors colors,
-    Color primary,
-    bool isExpanded,
+    double rowWidth,
   ) {
     final pc = colors.postCard;
-    return GestureDetector(
+    const layout = PostCardTheme.comment;
+    final contentWidth = max(
+      0.0,
+      rowWidth - layout.dateWidth - 2 * layout.dateRightMargin,
+    );
+    final authorWidth = min(layout.authorWidth, contentWidth);
+    final row = GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onLongPress: () => _showCommentActions(comment),
+      onLongPress: () => _showCommentActions(rowContext, comment),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -997,30 +1130,44 @@ class _PostCardState extends State<PostCard> {
             ),
           ),
           SizedBox(width: PostCardTheme.comment.dateRightMargin),
-          if (comment.displayAuthor.isNotEmpty)
-            GestureDetector(
-              onTap: () {
-                HapticFeedback.lightImpact();
-                setState(() {
-                  _expandedAuthorId = isExpanded ? null : comment.id;
-                });
-              },
-              child: SizedBox(
-                width: isExpanded ? null : PostCardTheme.comment.authorWidth,
+          if (_canMessageComment(comment))
+            _authorMenu(
+              (expanded) => ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: authorWidth,
+                  maxWidth: expanded
+                      ? max(authorWidth, contentWidth / 2)
+                      : authorWidth,
+                ),
                 child: Text(
                   comment.displayAuthor,
-                  maxLines: isExpanded ? 1000 : 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.left,
+                  maxLines: expanded ? null : 1,
+                  softWrap: expanded,
+                  overflow: expanded
+                      ? TextOverflow.visible
+                      : TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: PostCardTheme.comment.authorFontSize,
                     color: pc.commentAuthor,
                   ),
                 ),
               ),
+              comment: comment,
             ),
         ],
       ),
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        row,
+        if (_actionTarget?.commentId == comment.id)
+          _actionHighlight(
+            colors,
+            ValueKey('action-highlight-comment-${comment.id}'),
+            comment: true,
+          ),
+      ],
     );
   }
 
@@ -1134,7 +1281,7 @@ class _PostCardState extends State<PostCard> {
                 ? PostCardTheme.dots.hitWidthWithExpand
                 : PostCardTheme.dots.hitWidth,
             height: PostCardTheme.dotsHitHeight,
-            onTap: () => _showPostActionsSheet(pc),
+            onTap: _showPostActionsSheet,
           ),
         ),
       ],
@@ -1158,7 +1305,7 @@ class _PostCardState extends State<PostCard> {
 
   Widget _dotsOnly(PostCardColors pc, Color dotsColor) {
     return GestureDetector(
-      onTap: () => _showPostActionsSheet(pc),
+      onTap: _showPostActionsSheet,
       child: Container(
         width: PostCardTheme.dotsBtnWidth,
         height: PostCardTheme.dots.btnHeight,
@@ -1198,10 +1345,37 @@ class _PostCardState extends State<PostCard> {
     );
   }
 
-  void _showCommentActions(Comment comment) {
+  Future<void> _showActions({
+    required List<AppSheetAction> actions,
+    int? commentId,
+    BuildContext? rowContext,
+  }) async {
+    if (_actionTarget != null) return;
+    final target = (postId: widget.post.id, commentId: commentId);
+    final box = (rowContext ?? _cardKey.currentContext)?.findRenderObject();
+    final top = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero).dy
+        : null;
     HapticFeedback.lightImpact();
-    showAppActionsSheet(
-      context: context,
+    setState(() => _actionTarget = target);
+    try {
+      await showAppActionsSheet(
+        context: context,
+        actions: actions,
+        targetTop: top,
+        canPerformAction: () => mounted && _actionTarget == target,
+      );
+    } finally {
+      if (mounted && _actionTarget == target) {
+        setState(() => _actionTarget = null);
+      }
+    }
+  }
+
+  Future<void> _showCommentActions(BuildContext rowContext, Comment comment) {
+    return _showActions(
+      commentId: comment.id,
+      rowContext: rowContext,
       actions: [
         AppSheetAction(
           icon: Icons.content_copy,
@@ -1225,10 +1399,13 @@ class _PostCardState extends State<PostCard> {
   bool _reporting = false;
   Future<void> _reportContent(String type, int id) async {
     if (_reporting) return;
+    final revision = _accountRevision;
+    final postId = widget.post.id;
+    bool current() => revision == _accountRevision && widget.post.id == postId;
     _reporting = true;
     try {
       if (!await SessionService.instance.ensureSession()) {
-        if (!mounted) return;
+        if (!mounted || !current()) return;
         if (SessionService.instance.current != null) {
           showAppToast(context, message: '网络连接失败，请重试');
         } else {
@@ -1239,12 +1416,12 @@ class _PostCardState extends State<PostCard> {
         return;
       }
       final sid = await CredentialStorage.getSessionId();
-      if (!mounted || sid == null) return;
+      if (!mounted || !current() || sid == null) return;
       final reason = await showDialog<String>(
         context: context,
-        builder: (_) => const _ReportReasonDialog(),
+        builder: (_) => const ReportReasonDialog(),
       );
-      if (reason == null || !mounted) return;
+      if (reason == null || !mounted || !current()) return;
       final dismiss = showAppToast(
         context,
         message: '正在提交举报',
@@ -1258,7 +1435,7 @@ class _PostCardState extends State<PostCard> {
           sessionId: sid,
         );
         dismiss();
-        if (mounted) {
+        if (mounted && current()) {
           showAppToast(
             context,
             message: result['hidden'] == true
@@ -1272,7 +1449,7 @@ class _PostCardState extends State<PostCard> {
         dismiss();
       }
     } catch (error) {
-      if (mounted) {
+      if (mounted && current()) {
         showAppToast(
           context,
           message: error.toString().replaceFirst('Exception: ', ''),
@@ -1283,10 +1460,8 @@ class _PostCardState extends State<PostCard> {
     }
   }
 
-  void _showPostActionsSheet(PostCardColors pc) {
-    HapticFeedback.lightImpact();
-    showAppActionsSheet(
-      context: context,
+  Future<void> _showPostActionsSheet() {
+    return _showActions(
       actions: [
         AppSheetAction(
           icon: Icons.refresh,
@@ -1431,13 +1606,13 @@ class _TitleAuthorRow extends StatelessWidget {
   final Post post;
   final Color primary;
   final AppColors colors;
-  final VoidCallback onMessageAuthor;
+  final Widget Function(Widget) wrapAuthor;
 
   const _TitleAuthorRow({
     required this.post,
     required this.primary,
     required this.colors,
-    required this.onMessageAuthor,
+    required this.wrapAuthor,
   });
 
   @override
@@ -1459,20 +1634,8 @@ class _TitleAuthorRow extends StatelessWidget {
     );
 
     Widget authorName({bool withAt = false, bool wrap = false}) =>
-        PopupMenuButton<String>(
-          tooltip: '私信${post.displayAuthor}',
-          position: PopupMenuPosition.under,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 84, maxWidth: 120),
-          onSelected: (_) => onMessageAuthor(),
-          itemBuilder: (_) => const [
-            PopupMenuItem<String>(
-              value: 'message',
-              height: 40,
-              child: Text('私信'),
-            ),
-          ],
-          child: Text.rich(
+        wrapAuthor(
+          Text.rich(
             TextSpan(
               children: [
                 if (withAt) TextSpan(text: '@', style: atStyle),
@@ -1722,46 +1885,103 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
   }
 }
 
-class _ReportReasonDialog extends StatefulWidget {
-  const _ReportReasonDialog();
+class _MessageAuthorButton extends StatefulWidget {
+  const _MessageAuthorButton({
+    required super.key,
+    required this.author,
+    required this.onMessage,
+    required this.builder,
+  });
+
+  final String author;
+  final VoidCallback onMessage;
+  final Widget Function(bool expanded) builder;
+
   @override
-  State<_ReportReasonDialog> createState() => _ReportReasonDialogState();
+  State<_MessageAuthorButton> createState() => _MessageAuthorButtonState();
 }
 
-class _ReportReasonDialogState extends State<_ReportReasonDialog> {
-  final _reason = TextEditingController();
-  @override
-  void dispose() {
-    _reason.dispose();
-    super.dispose();
-  }
+class _MessageAuthorButtonState extends State<_MessageAuthorButton> {
+  bool _expanded = false;
 
-  void _submit() {
-    final text = _reason.text.trim();
-    if (text.isEmpty) {
-      showAppToast(context, message: '请填写举报原因');
-      return;
+  Future<void> _open() async {
+    if (_expanded) return;
+    final collapsedHeight = context.size!.height;
+    setState(() => _expanded = true);
+    bool? selected;
+    try {
+      // 等原行换行排版完成，再以展开后的蓝字定位菜单。
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      if (context.size!.height > collapsedHeight) {
+        await Scrollable.ensureVisible(
+          context,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+        if (!mounted) return;
+      }
+      final anchor = context.findRenderObject() as RenderBox;
+      final overlay =
+          Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+      final safe = MediaQuery.paddingOf(context);
+      final style = Theme.of(context).textTheme.bodyMedium!.copyWith(
+        inherit: false,
+      );
+      const label = '私信';
+      const padding = EdgeInsets.symmetric(horizontal: 8, vertical: 4);
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final width = painter.width.ceilToDouble() + padding.horizontal;
+      final height = painter.height.ceilToDouble() + padding.vertical;
+      painter.dispose();
+
+      RelativeRect position() {
+        final rect =
+            anchor.localToGlobal(Offset.zero, ancestor: overlay) & anchor.size;
+        final below = rect.bottom + 4;
+        final top = below + height <= overlay.size.height - safe.bottom - 8
+            ? below
+            : rect.top - height - 4;
+        return RelativeRect.fromSize(
+          Rect.fromLTWH(rect.left, top, rect.width, 0),
+          overlay.size,
+        );
+      }
+
+      var lastPosition = position();
+      selected = await showMenu<bool>(
+        context: context,
+        positionBuilder: (_, _) {
+          if (mounted && anchor.attached && overlay.attached) {
+            lastPosition = position();
+          }
+          return lastPosition;
+        },
+        menuPadding: EdgeInsets.zero,
+        constraints: BoxConstraints.tightFor(width: width),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        items: [
+          PopupMenuItem(
+            value: true,
+            height: 0,
+            padding: padding,
+            child: Text(label, style: style),
+          ),
+        ],
+      );
+    } finally {
+      if (mounted) setState(() => _expanded = false);
     }
-    Navigator.of(context).pop(text);
+    if (mounted && selected == true) widget.onMessage();
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('举报内容'),
-    content: TextField(
-      controller: _reason,
-      autofocus: true,
-      maxLength: 500,
-      minLines: 2,
-      maxLines: 4,
-      decoration: const InputDecoration(hintText: '请说明举报原因'),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
-      ),
-      FilledButton(onPressed: _submit, child: const Text('提交举报')),
-    ],
+  Widget build(BuildContext context) => Tooltip(
+    message: '私信${widget.author}',
+    triggerMode: TooltipTriggerMode.manual,
+    child: InkWell(onTap: _open, child: widget.builder(_expanded)),
   );
 }

@@ -15,6 +15,8 @@ mixin SquarePageStateMixin on State<SquarePage> {
   final Set<int> _loadingIds = {};
   final Map<int, List<Comment>> _comments = {};
   final Set<int> _postsNeedCommentRefresh = {};
+  late final StreamSubscription<Comment> _commentSubscription;
+  Post? _replyAnchor;
 
   int _selectedCategoryIndex = 0;
 
@@ -62,6 +64,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
 
   Future<void> _reloadCategory() async {
     setState(() {
+      _replyAnchor = null;
       _posts = [];
       _allIds = [];
       _updateAtById = {};
@@ -115,10 +118,47 @@ mixin SquarePageStateMixin on State<SquarePage> {
     _postsNeedCommentRefresh.remove(postId);
   }
 
+  void _onCommentCreated(Comment comment) {
+    final id = comment.postId;
+    final index = _posts.indexWhere((p) => p.id == id);
+    if (index < 0) return;
+    final current = _comments[id] ?? const <Comment>[];
+    if (current.any((c) => c.id == comment.id)) return;
+    final cached = PostStorage.getPost(id);
+    setState(() {
+      // 快捷回复已更新原帖的评论 ID，后续可见性变化时也要按新列表重读。
+      if (cached != null && cached.comments.contains(comment.id)) {
+        _posts[index] = cached;
+      }
+      _comments[id] = [
+        ...current,
+        PostStorage.getComment(comment.id) ?? comment,
+      ];
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     PostStorage.visibilityRevision.addListener(_purgeHidden);
+    _commentSubscription = SquarePage._createdComments.stream.listen(
+      _onCommentCreated,
+    );
+    final target = widget.replyTarget;
+    if (target != null) {
+      // 原帖先显示，沿用普通广场的评论、后续批次、单帖刷新及隐藏处理。
+      final post = target.post;
+      _replyAnchor = post;
+      _allIds = [for (final meta in target.items) meta.id];
+      _updateAtById = {for (final meta in target.items) meta.id: meta.updateAt};
+      _posts = [post];
+      _loadedCount = 1;
+      _initializing = false;
+      _comments[post.id] = PostStorage.getComments(post.comments);
+      unawaited(_refreshPostComments(post, fetchLatest: false));
+      unawaited(_loadMore());
+      return;
+    }
     final ready = PostPreloadService.takeReadySnapshot();
     if (ready == null) {
       _initLoad();
@@ -146,6 +186,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
   @override
   void dispose() {
     PostStorage.visibilityRevision.removeListener(_purgeHidden);
+    _commentSubscription.cancel();
     _scrollController.dispose();
     super.dispose();
   }
@@ -267,20 +308,21 @@ mixin SquarePageStateMixin on State<SquarePage> {
       _loadingIds.add(id);
     }
 
+    final anchored = _replyAnchor != null;
     final futures = batch.map((id) async {
-      final preloaded = PostPreloadService.takePost(id);
+      final preloaded = anchored ? null : PostPreloadService.takePost(id);
       final cached = PostStorage.getPost(id);
       // 缓存未过期 → 直接使用，不再发任何复查请求
       if (cached != null && _isCacheFresh(cached)) {
         return (post: cached, fresh: false, upToDate: true);
       }
       final post = await (preloaded ?? PostService.getPostV2(id));
-      if (post != null) {
+      if (post != null && post.id == id) {
         if (preloaded == null) await PostStorage.savePost(post);
         return (post: post, fresh: true, upToDate: false);
       }
-      // 拉取失败回退缓存（断网时仍可显示），评论走原复查逻辑
-      return (post: cached, fresh: false, upToDate: false);
+      // 普通广场允许离线回退；由消息打开的流不回退不可见或拉取失败的内容。
+      return (post: anchored ? null : cached, fresh: false, upToDate: false);
     }).toList();
 
     final order = _buildOrderMap();
@@ -314,6 +356,11 @@ mixin SquarePageStateMixin on State<SquarePage> {
       }
     }
 
+    if (anchored) {
+      // 前一批完成布局后再按剩余高度决定是否预取，避免内存命中时一次拉完。
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || generation != _loadGeneration || _loading) return;
+    }
     if (_loadedCount < _allIds.length && _scrollController.hasClients) {
       final remaining =
           _scrollController.position.maxScrollExtent -
@@ -326,32 +373,50 @@ mixin SquarePageStateMixin on State<SquarePage> {
 
   // ---- 下拉刷新 ----
   Future<void> _refresh() async {
+    final generation = _loadGeneration;
     _loading = true;
     final metas = await _fetchIdListMeta();
+    if (!mounted || generation != _loadGeneration) return;
 
     final newIds = [for (final m in metas) m.id];
     _updateAtById = {for (final m in metas) m.id: m.updateAt};
 
     await _removeDeletedPosts(newIds);
+    if (!mounted || generation != _loadGeneration) return;
     final freshIds = await _fetchAndInsertNewPosts(newIds);
+    if (!mounted || generation != _loadGeneration) return;
     final staleIds = await _refreshStalePosts();
+    if (!mounted || generation != _loadGeneration) return;
     await _batchRefreshComments({...freshIds, ...staleIds});
 
-    _loading = false;
+    if (generation == _loadGeneration) _loading = false;
   }
 
   /// 拉取 idListv2 元数据；失败时回退 Hive 缓存的 id 列表（无元数据，
   /// 后续按“未知”处理，维持原逐帖复查行为）
   Future<List<PostMeta>> _fetchIdListMeta() async {
     final category = _currentCategory;
+    final anchor = _replyAnchor;
     try {
-      final res = await PostService.getIdListV2(category: category);
+      final res = await PostService.getIdListV2(
+        category: category,
+        dateEnd: anchor?.createdAt,
+      );
+      if (anchor != null) {
+        // 定位窗口既不写入首页 ID 缓存，离线时也不能拿首页替换它。
+        final index = res.items.indexWhere((m) => m.id == anchor.id);
+        return index < 0 ? res.items : res.items.sublist(index);
+      }
       if (category == null) {
         await PostStorage.saveIdList([for (final m in res.items) m.id]);
       }
       return res.items;
     } catch (_) {
-      final ids = category == null ? PostStorage.getIdList() : <int>[];
+      final ids = anchor != null
+          ? _allIds
+          : category == null
+          ? PostStorage.getIdList()
+          : <int>[];
       return [for (final id in ids) PostMeta(id: id)];
     }
   }
@@ -405,6 +470,7 @@ mixin SquarePageStateMixin on State<SquarePage> {
   }
 
   Future<Set<int>> _fetchAndInsertNewPosts(List<int> newIds) async {
+    final generation = _loadGeneration;
     // 只有“上次 id 列表里不存在的 id”才是新帖；不能按 _posts 判断——
     // 未滚动加载到的旧帖并非新帖，否则刷新会对全站帖子逐篇拉取内容
     final knownIds = _allIds.toSet();
@@ -419,9 +485,10 @@ mixin SquarePageStateMixin on State<SquarePage> {
         return (post: post, fresh: true);
       }),
     );
+    if (!mounted || generation != _loadGeneration) return {};
     final newPosts = [
       for (final r in fetched)
-        if (r.post != null) r.post!,
+        if (r.post != null && !PostStorage.isPostHidden(r.post!.id)) r.post!,
     ];
     final freshIds = {
       for (final r in fetched)
@@ -468,9 +535,11 @@ mixin SquarePageStateMixin on State<SquarePage> {
     }
     if (targets.isEmpty) return;
 
+    final generation = _loadGeneration;
     final results = await Future.wait(
       targets.map((p) => _fetchCommentRefreshResult(p)),
     );
+    if (!mounted || generation != _loadGeneration) return;
 
     bool changed = false;
     for (final r in results) {
@@ -478,7 +547,19 @@ mixin SquarePageStateMixin on State<SquarePage> {
         changed = true;
       }
       if (r.comments != null) {
-        _comments[r.postId] = r.comments!;
+        final current = _posts.where((p) => p.id == r.postId).firstOrNull;
+        if (current == null) continue;
+        // 等待同批其他帖子时也可能收到快捷回复，按当前顺序保留新评论。
+        final byId = {
+          for (final c in [...?_comments[r.postId], ...r.comments!]) c.id: c,
+        };
+        _comments[r.postId] = [
+          for (final id in current.comments)
+            if (!PostStorage.isCommentHidden(id) && byId.containsKey(id))
+              byId[id]!.blocked
+                  ? byId[id]!
+                  : PostStorage.getComment(id) ?? byId[id]!,
+        ];
         changed = true;
       }
     }
@@ -523,8 +604,6 @@ mixin SquarePageStateMixin on State<SquarePage> {
       }
     }
 
-    merged.sort((a, b) => newIds.indexOf(a.id).compareTo(newIds.indexOf(b.id)));
-    await PostStorage.updatePostCommentIds(post.id, newIds);
     return (postId: post.id, comments: merged, freshPost: null);
   }
 
@@ -622,16 +701,22 @@ mixin SquarePageStateMixin on State<SquarePage> {
       return cmt;
     });
     final newCmts = (await Future.wait(futures)).whereType<Comment>().toList();
-
-    final existing = _comments[post.id] ?? PostStorage.getComments(newIds);
+    if (!mounted || PostStorage.isPostHidden(post.id)) return;
+    final current = _posts.where((p) => p.id == post.id).firstOrNull;
+    if (current == null) return;
+    // 等待旧评论期间可能已经收到快捷回复，不能用旧 ID 列表覆盖新缓存。
+    final ids = current.comments;
+    final existing = _comments[post.id] ?? PostStorage.getComments(ids);
     final merged = <Comment>[...existing];
     for (final c in newCmts) {
-      if (!merged.any((e) => e.id == c.id)) merged.add(c);
+      if (c.postId == post.id &&
+          ids.contains(c.id) &&
+          !merged.any((e) => e.id == c.id)) {
+        merged.add(c.blocked ? c : PostStorage.getComment(c.id) ?? c);
+      }
     }
-    merged.sort((a, b) => newIds.indexOf(a.id).compareTo(newIds.indexOf(b.id)));
-
-    await PostStorage.updatePostCommentIds(post.id, newIds);
-    if (mounted) setState(() => _comments[post.id] = merged);
+    merged.sort((a, b) => ids.indexOf(a.id).compareTo(ids.indexOf(b.id)));
+    setState(() => _comments[post.id] = merged);
   }
 
   /// 用最新帖数据替换列表中同 id 项（内容/署名/评论变化时刷新 UI）

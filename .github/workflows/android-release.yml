@@ -1,0 +1,328 @@
+name: Android Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_CHANNEL: stable
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ssh-key: ${{ secrets.GITHUB_DEPLOY_KEY }}
+          persist-credentials: false
+          ssh-strict: true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Restore client configuration
+        env:
+          LOCAL_DART: ${{ secrets.LOCAL_DART_CONTENT }}
+        run: |
+          umask 077
+          test -n "$LOCAL_DART"
+          printf '%s' "$LOCAL_DART" > lib/config/local.dart
+
+      - name: Install Android signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64" >&2; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS" >&2; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD" >&2; exit 1; }
+          test -n "$ANDROID_STORE_PASSWORD" || { echo "Missing ANDROID_STORE_PASSWORD" >&2; exit 1; }
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/treehole-release.jks"
+          cat > android/key.properties <<EOF
+          storeFile=$RUNNER_TEMP/treehole-release.jks
+          storePassword=$ANDROID_STORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+          chmod 600 android/key.properties "$RUNNER_TEMP/treehole-release.jks"
+
+      - name: Validate version and release manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          spec=$(grep '^version:' pubspec.yaml)
+          [[ $spec =~ ^version:[[:blank:]]+([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]{0,5})[[:blank:]]*$ ]] || exit 1
+          version=${BASH_REMATCH[1]}
+          build_number=${BASH_REMATCH[2]}
+          (( build_number <= 210000 )) || exit 1
+          grep -Fq "currentVersion = '$version';" lib/models/version_info.model.dart
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            test "$GITHUB_REF_NAME" = "v$version" || {
+              echo "Tag $GITHUB_REF_NAME does not match pubspec.yaml version $version" >&2
+              exit 1
+            }
+          fi
+
+          manifest="release-manifests/v$version.json"
+          test -f "$manifest" || { echo "Missing release manifest: $manifest" >&2; exit 1; }
+          python3 - "$manifest" "$version" "$build_number" <<'PY'
+          import json
+          import pathlib
+          import re
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          expected_version = sys.argv[2]
+          expected_build = int(sys.argv[3])
+          data = json.loads(path.read_text(encoding='utf-8'))
+          if not isinstance(data, dict):
+              raise SystemExit('release manifest must be a JSON object')
+          if data.get('version') != expected_version:
+              raise SystemExit(f'manifest version {data.get("version")} does not match {expected_version}')
+          if type(data.get('build')) is not int or data['build'] != expected_build:
+              raise SystemExit(f'manifest build {data.get("build")} does not match {expected_build}')
+          if data.get('platform') != 'android':
+              raise SystemExit('release manifest platform must be android')
+          if not re.fullmatch(r'\d+\.\d+\.\d+', expected_version):
+              raise SystemExit('version must be MAJOR.MINOR.PATCH')
+          for key in ('title', 'log', 'description', 'release_date'):
+              if not isinstance(data.get(key), str) or not data[key].strip():
+                  raise SystemExit(f'manifest field {key} must be a string')
+          PY
+
+          {
+            echo "VERSION=$version"
+            echo "BUILD_NUMBER=$build_number"
+          } >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build and collect signed APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          out=build/app/outputs/flutter-apk
+          flutter build apk --release --split-per-abi --no-pub
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "$out/app-$abi-release.apk" "release/treehole-v$VERSION-$abi.apk"
+          done
+          flutter build apk --release --no-pub
+          cp "$out/app-release.apk" "release/treehole-v$VERSION-all.apk"
+
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          for abi in arm64-v8a armeabi-v7a x86_64 all; do
+            apk="release/treehole-v$VERSION-$abi.apk"
+            "$tools" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert"
+            grep -Fxq 'Signer #1 certificate SHA-256 digest: 01360b21890ca7191fabf6ab6ddf74e122568b4d7d5ab07287011baf4027da95' "$RUNNER_TEMP/apk-cert"
+            offset=0
+            case "$abi" in
+              armeabi-v7a) offset=1000 ;;
+              arm64-v8a) offset=2000 ;;
+              x86_64) offset=3000 ;;
+            esac
+            expected_code=$((BUILD_NUMBER * 10000 + offset))
+            "$aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging"
+            grep -Eq "package: name='com\\.example\\.treehole' versionCode='$expected_code' versionName='$VERSION'" "$RUNNER_TEMP/apk-badging"
+          done
+
+      - name: Prepare release files and version.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$VERSION" "$BUILD_NUMBER" "release-manifests/v$VERSION.json" release/version.json <<'PY'
+          import datetime as dt
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          version, build, source_path, output_path = sys.argv[1:]
+          release = pathlib.Path('release')
+          source = json.loads(pathlib.Path(source_path).read_text(encoding='utf-8'))
+          files = []
+          for path in sorted(release.glob('treehole-v*.apk')):
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              files.append({'name': path.name, 'size': path.stat().st_size, 'sha256': digest})
+          if len(files) != 4:
+              raise SystemExit('expected four APK files')
+          result = dict(source)
+          result.update({
+              'schema': 1,
+              'version': version,
+              'build': int(build),
+              'download_directory': f'v{version}',
+              'files': files,
+              'generated_at': dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+          })
+          pathlib.Path(output_path).write_text(
+              json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8'
+          )
+          with pathlib.Path('release/SHA256SUMS').open('w', encoding='ascii') as sums:
+              for item in files:
+                  sums.write(f"{item['sha256']}  {item['name']}\n")
+          PY
+          cd release
+          sha256sum version.json >> SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+
+      - name: Upload GitHub artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: treehole-android-release
+          path: |
+            release/*.apk
+            release/version.json
+            release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish APKs to production server
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          APK_SSH_HOST: ${{ secrets.APK_SSH_HOST }}
+          APK_SSH_PORT: ${{ secrets.APK_SSH_PORT }}
+          APK_SSH_USER: ${{ secrets.APK_SSH_USER }}
+          APK_SSH_PRIVATE_KEY: ${{ secrets.APK_SSH_PRIVATE_KEY }}
+          APK_SSH_KNOWN_HOSTS: ${{ secrets.APK_SSH_KNOWN_HOSTS }}
+          APK_REMOTE_ROOT: ${{ secrets.APK_REMOTE_ROOT }}
+          APK_PUBLIC_BASE_URL: ${{ secrets.APK_PUBLIC_BASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in APK_SSH_HOST APK_SSH_USER APK_SSH_PRIVATE_KEY APK_SSH_KNOWN_HOSTS; do
+            test -n "${!name}" || { echo "Missing $name" >&2; exit 1; }
+          done
+          port="${APK_SSH_PORT:-22}"
+          remote_root="${APK_REMOTE_ROOT:-/opt/treehole/production/storage/flutter_app_version}"
+          public_base="${APK_PUBLIC_BASE_URL:-https://tree.leisure.xin/resources/releases/android}"
+          [[ "$port" =~ ^[0-9]+$ ]] || { echo 'APK_SSH_PORT must be numeric' >&2; exit 1; }
+          [[ "$remote_root" =~ ^/opt/treehole/production/storage/[A-Za-z0-9._/-]+$ ]] || { echo 'APK_REMOTE_ROOT must stay under the production storage directory' >&2; exit 1; }
+          [[ "$public_base" =~ ^https://[^/]+/resources/releases/android$ ]] || { echo 'APK_PUBLIC_BASE_URL must be the production resources release base' >&2; exit 1; }
+
+          key_file="$RUNNER_TEMP/apk-release-key"
+          known_hosts="$RUNNER_TEMP/apk-release-known-hosts"
+          printf '%s\n' "$APK_SSH_PRIVATE_KEY" > "$key_file"
+          printf '%s\n' "$APK_SSH_KNOWN_HOSTS" > "$known_hosts"
+          chmod 600 "$key_file" "$known_hosts"
+          ssh_opts=(-i "$key_file" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" -o ConnectTimeout=20)
+          scp_opts=(-i "$key_file" -P "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" -o ConnectTimeout=20)
+          release_name="v$VERSION"
+          stage_name=".incoming-$release_name-$GITHUB_RUN_ID"
+          stage_path="$remote_root/$stage_name"
+
+          cleanup() { rm -f "$key_file" "$known_hosts"; }
+          trap cleanup EXIT
+
+          ssh "${ssh_opts[@]}" "$APK_SSH_USER@$APK_SSH_HOST" \
+            "test -d '$remote_root' && test ! -e '$remote_root/$release_name' && mkdir -p '$stage_path'"
+          scp "${scp_opts[@]}" \
+            release/version.json release/SHA256SUMS release/*.apk \
+            "$APK_SSH_USER@$APK_SSH_HOST:$stage_path/"
+          ssh "${ssh_opts[@]}" "$APK_SSH_USER@$APK_SSH_HOST" bash -s -- "$remote_root" "$release_name" "$stage_name" <<'REMOTE'
+          set -euo pipefail
+          root="$1"
+          release_name="$2"
+          stage_name="$3"
+          stage="$root/$stage_name"
+          target="$root/$release_name"
+          test -d "$stage"
+          test ! -e "$target"
+          cd "$stage"
+          sha256sum --strict -c SHA256SUMS
+          for name in \
+            "treehole-${release_name}-arm64-v8a.apk" \
+            "treehole-${release_name}-armeabi-v7a.apk" \
+            "treehole-${release_name}-x86_64.apk" \
+            "treehole-${release_name}-all.apk"; do
+            test -s "$name"
+          done
+          version_number="${release_name#v}"
+          grep -Eq "\"version\"[[:space:]]*:[[:space:]]*\"${version_number}\"" version.json
+          mv "$stage" "$target"
+          latest_stage="$root/.incoming-latest-$GITHUB_RUN_ID"
+          latest_target="$root/latest"
+          test ! -e "$latest_stage"
+          if [ -e "$latest_target" ] && [ ! -d "$latest_target" ]; then
+            echo "latest must remain a physical directory" >&2
+            exit 1
+          fi
+          mkdir -p "$latest_stage"
+          for abi in arm64-v8a armeabi-v7a x86_64 all; do
+            ln "$target/treehole-${release_name}-${abi}.apk" "$latest_stage/treehole-${abi}.apk"
+          done
+          ln "$target/version.json" "$latest_stage/version.json"
+          mkdir -p "$latest_target"
+          for abi in arm64-v8a armeabi-v7a x86_64 all; do
+            mv -f "$latest_stage/treehole-${abi}.apk" "$latest_target/treehole-${abi}.apk"
+          done
+          mv -f "$latest_stage/version.json" "$latest_target/version.json"
+          rmdir "$latest_stage"
+          REMOTE
+
+          curl -fsSL --retry 3 "$public_base/$release_name/version.json" -o "$RUNNER_TEMP/published-version.json"
+          python3 - "$RUNNER_TEMP/published-version.json" "$VERSION" <<'PY'
+          import json
+          import sys
+          data = json.load(open(sys.argv[1], encoding='utf-8'))
+          if data.get('version') != sys.argv[2] or len(data.get('files', [])) != 4:
+              raise SystemExit('published version.json verification failed')
+          PY
+          curl -fsSL --retry 3 "$public_base/latest/version.json" -o "$RUNNER_TEMP/published-latest-version.json"
+          python3 - "$RUNNER_TEMP/published-latest-version.json" "$VERSION" <<'PY'
+          import json
+          import sys
+          data = json.load(open(sys.argv[1], encoding='utf-8'))
+          if data.get('version') != sys.argv[2] or len(data.get('files', [])) != 4:
+              raise SystemExit('published latest version.json verification failed')
+          PY
+          curl -fsSL --retry 3 --range 0-3 \
+            "$public_base/latest/treehole-arm64-v8a.apk" -o /dev/null
+      - name: Upload GitHub Release assets
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/*.apk release/version.json release/SHA256SUMS --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/*.apk release/version.json release/SHA256SUMS \
+              --verify-tag \
+              --generate-notes
+          fi
+
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -f lib/config/local.dart android/key.properties "$RUNNER_TEMP/treehole-release.jks"

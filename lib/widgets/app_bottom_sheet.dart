@@ -22,34 +22,55 @@ class AppSheetAction {
 Future<void> showAppActionsSheet({
   required BuildContext context,
   required List<AppSheetAction> actions,
+  // 选中目标在屏幕上的顶边。传入时为目标留出可见空间。
+  double? targetTop,
+  bool Function()? canPerformAction,
 }) async {
   final colors = Theme.of(context).extension<AppColors>()!;
   final onSurface = Theme.of(context).colorScheme.onSurface;
+  final screen = MediaQuery.of(context);
+  // 单行 ListTile 通常高 56，加分隔、底边和至少一行目标内容。
+  final bottomSpace = actions.length * 57 + 5 + 28;
+  final atTop =
+      targetTop != null &&
+      targetTop > screen.size.height / 2 &&
+      screen.size.height - targetTop < bottomSpace;
 
-  await showModalBottomSheet(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    useSafeArea: false,
-    builder: (ctx) => SafeArea(
-      top: false,
-      bottom: false,
-      left: true,
-      right: true,
-      // 卡片贴合屏幕左右边缘，只保留顶部圆角；底部填充 5px 白色间距
-      // 点击上方非卡片区域（遮罩）或左右滑动卡片均可退出
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragEnd: (details) {
-          if (details.primaryVelocity != null &&
-              details.primaryVelocity!.abs() > 120) {
-            Navigator.of(ctx).pop();
-          }
-        },
-        child: Container(
+  Widget buildSheet(BuildContext ctx) {
+    void dismissOnSwipe(DragEndDetails details) {
+      if ((details.primaryVelocity?.abs() ?? 0) > 120) {
+        Navigator.of(ctx).pop();
+      }
+    }
+
+    Widget fitMenu(Widget child) {
+      if (targetTop == null) return child;
+      // 横屏或字体放大时让菜单内部滚动，原列表不移动。
+      final available = atTop
+          ? targetTop - screen.padding.top - 4
+          : screen.size.height - targetTop - 28;
+      return ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: available.clamp(0.0, double.infinity),
+        ),
+        child: SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
+          child: child,
+        ),
+      );
+    }
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragEnd: dismissOnSwipe,
+      onVerticalDragEnd: atTop ? dismissOnSwipe : null,
+      child: fitMenu(
+        Container(
           decoration: BoxDecoration(
             color: colors.common.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+            borderRadius: atTop
+                ? const BorderRadius.vertical(bottom: Radius.circular(14))
+                : const BorderRadius.vertical(top: Radius.circular(14)),
           ),
           padding: const EdgeInsets.only(bottom: 5),
           child: Material(
@@ -84,7 +105,7 @@ Future<void> showAppActionsSheet({
                         onTap: () {
                           HapticFeedback.lightImpact();
                           Navigator.of(ctx).pop();
-                          action.onTap();
+                          if (canPerformAction?.call() ?? true) action.onTap();
                         },
                       ),
                       if (i < actions.length - 1)
@@ -101,7 +122,32 @@ Future<void> showAppActionsSheet({
           ),
         ),
       ),
-    ),
+    );
+  }
+
+  if (atTop) {
+    await showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      barrierColor: Colors.black38,
+      builder: (ctx) => Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: buildSheet(ctx),
+        ),
+      ),
+    );
+    return;
+  }
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    useSafeArea: false,
+    barrierColor: targetTop == null ? null : Colors.black38,
+    builder: (ctx) =>
+        SafeArea(top: false, bottom: false, child: buildSheet(ctx)),
   );
 }
 
