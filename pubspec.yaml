@@ -1,8 +1,7 @@
 name: treehole
 description: 树通 - 学生的匿名论坛
 publish_to: 'none'
-version: 1.2.0+5
-
+version: 1.2.1+6
 environment:
   sdk: ^3.8.0
 
@@ -63,4 +62,3 @@ flutter_launcher_icons:
   image_path: "assets/icon.png"
   adaptive_icon_background: "#121212"
   adaptive_icon_foreground: "assets/icon.png"
-

@@ -142,7 +142,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64 all; do
             apk="release/treehole-v$VERSION-$abi.apk"
             "$tools" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert"
-            grep -Fxq 'Signer #1 certificate SHA-256 digest: 01360b21890ca7191fabf6ab6ddf74e122568b4d7d5ab07287011baf4027da95' "$RUNNER_TEMP/apk-cert"
+            grep -Fxq 'Signer #1 certificate SHA-256 digest: 0fc09641f0e1bf4e675cf4f9b07535da8a64ea99f72214afb83e0b49484abc8' "$RUNNER_TEMP/apk-cert"
             offset=0
             case "$abi" in
               armeabi-v7a) offset=1000 ;;
