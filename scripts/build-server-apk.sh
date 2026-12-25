@@ -24,6 +24,12 @@ export FLUTTER_SUPPRESS_ANALYTICS=true
 export PATH="$(dirname "$FLUTTER_BIN"):$(dirname "$DART_BIN"):$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH"
 
 mkdir -p "$PUB_CACHE" "$GRADLE_USER_HOME" "$OUTPUT_DIR" lib/config
+LOCK_BACKUP=""
+if [[ -f pubspec.lock ]]; then
+  LOCK_BACKUP="$(mktemp)"
+  cp pubspec.lock "$LOCK_BACKUP"
+  trap 'cp "$LOCK_BACKUP" pubspec.lock; rm -f "$LOCK_BACKUP"' EXIT
+fi
 if [[ ! -s lib/config/local.dart ]]; then
   cat > lib/config/local.dart <<'DART'
 import '../api/core/api_config.dart';
