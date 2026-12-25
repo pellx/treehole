@@ -75,6 +75,11 @@ android {
             }) {
                 applicationIdSuffix = ".messagestest"
                 manifestPlaceholders["appLabel"] = "消息流程测试"
+            } else {
+                // Production-origin debug builds still use the isolated test package
+                // so they cannot replace the user's normal application or its data.
+                applicationIdSuffix = ".usbtest"
+                manifestPlaceholders["appLabel"] = "树洞测试"
             }
         }
         release {
