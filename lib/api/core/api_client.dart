@@ -117,6 +117,7 @@ abstract final class ApiClient {
     File file, {
     String? type,
     int? sessionId,
+    String? publishKey,
   }) async {
     try {
       final bytes = await file.readAsBytes();
@@ -126,7 +127,7 @@ abstract final class ApiClient {
         signed: true,
         sessionId: sessionId,
         timeout: const Duration(seconds: 90),
-        publishHash: '$type:${sha256.convert(bytes)}',
+        publishHash: publishKey ?? '$type:${sha256.convert(bytes)}',
         body: () => FormData.fromMap({
           if (type != null) 'type': type,
           'file': MultipartFile.fromBytes(
