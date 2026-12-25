@@ -51,6 +51,7 @@ cleanup() {
     cp "$LOCK_BACKUP" pubspec.lock
     rm -f "$LOCK_BACKUP"
   fi
+  git restore -- analysis_options.yaml 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -83,7 +84,6 @@ export PATH="$(dirname "$FLUTTER_BIN"):$ANDROID_SDK_ROOT/platform-tools:$ANDROID
 "$FLUTTER_BIN" pub get --no-example
 OUT="build/app/outputs/flutter-apk"
 "$FLUTTER_BIN" build apk --release --split-per-abi --no-pub
-"$FLUTTER_BIN" build apk --release --no-pub
 
 AAPT_BIN="$(find "$ANDROID_SDK_ROOT/build-tools" -name aapt | sort -V | tail -1)"
 APKSIGNER_BIN="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)"
@@ -93,9 +93,12 @@ for abi in armeabi-v7a arm64-v8a x86_64; do
   test -s "$src"
   cp "$src" "$dst"
 done
-cp "$OUT/app-release.apk" "$RELEASE_DIR/treehole-v$VERSION-all.apk"
+if [[ "${TREEHOLE_BUILD_UNIVERSAL:-0}" == "1" ]]; then
+  "$FLUTTER_BIN" build apk --release --no-pub
+  cp "$OUT/app-release.apk" "$RELEASE_DIR/treehole-v$VERSION-all.apk"
+fi
 
-for abi in armeabi-v7a arm64-v8a x86_64 all; do
+for abi in armeabi-v7a arm64-v8a x86_64; do
   apk="$RELEASE_DIR/treehole-v$VERSION-$abi.apk"
   cert="$($APKSIGNER_BIN verify --print-certs "$apk" 2>&1 | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
   test "$cert" = "$EXPECTED_CERT"
@@ -123,12 +126,12 @@ chmod 600 "$RELEASE_DIR"/*
 
 LATEST_STAGE="$DOWNLOAD_ROOT/.incoming-latest-$VERSION-$$"
 mkdir -p "$LATEST_STAGE"
-for abi in armeabi-v7a arm64-v8a x86_64 all; do
+for abi in armeabi-v7a arm64-v8a x86_64; do
   ln "$RELEASE_DIR/treehole-v$VERSION-$abi.apk" "$LATEST_STAGE/treehole-$abi.apk"
 done
 ln "$RELEASE_DIR/version.json" "$LATEST_STAGE/version.json"
 mkdir -p "$LATEST_DIR"
-for abi in armeabi-v7a arm64-v8a x86_64 all; do mv -f "$LATEST_STAGE/treehole-$abi.apk" "$LATEST_DIR/treehole-$abi.apk"; done
+for abi in armeabi-v7a arm64-v8a x86_64; do mv -f "$LATEST_STAGE/treehole-$abi.apk" "$LATEST_DIR/treehole-$abi.apk"; done
 mv -f "$LATEST_STAGE/version.json" "$LATEST_DIR/version.json"
 rmdir "$LATEST_STAGE"
 
