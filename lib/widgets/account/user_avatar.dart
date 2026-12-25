@@ -51,6 +51,7 @@ class UserAvatar extends StatelessWidget {
     }
     return Image.network(
       url!,
+      key: ValueKey(url),
       fit: BoxFit.cover,
       errorBuilder: (_, error, stack) => _fallback(),
     );
