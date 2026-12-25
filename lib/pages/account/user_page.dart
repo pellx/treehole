@@ -148,8 +148,10 @@ class _UserPageState extends State<UserPage> {
       if (!mounted || generation != _accountGeneration) return;
       setState(() {
         _avatarRevision++;
-        _avatarUrl = url;
+        _avatarUrl = _avatarDisplayUrl(url);
       });
+      // 以服务器刚写入的资料为准，避免上传响应或旧缓存覆盖新头像。
+      await _loadProfile();
       await _showAvatarMessage('头像已通过审核并更新');
     } catch (error) {
       if (mounted && generation == _accountGeneration) {
@@ -190,11 +192,22 @@ class _UserPageState extends State<UserPage> {
       }
       _displayIdChangedAt = profile.displayIdChangedAt;
       _phoneLast4 = profile.phoneLast4;
-      if (avatarRevision == _avatarRevision) _avatarUrl = profile.avatarUrl;
+      if (avatarRevision == _avatarRevision) {
+        _avatarUrl = _avatarDisplayUrl(profile.avatarUrl);
+      }
     });
     if (profile.userDisplayId.isNotEmpty) {
       await AccountStorage.saveDisplayName(profile.userDisplayId);
     }
+  }
+
+  String? _avatarDisplayUrl(String? url) {
+    if (url == null || url.isEmpty) return url;
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    return uri
+        .replace(queryParameters: {...uri.queryParameters, 'v': '$_avatarRevision'})
+        .toString();
   }
 
   @override
