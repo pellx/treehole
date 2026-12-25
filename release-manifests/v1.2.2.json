@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "version": "1.2.2",
+  "build": 7,
+  "platform": "android",
+  "title": "Android 1.2.2 图片审核与服务器构建",
+  "log": "统一图片预上传审核路径，补充 Android 图片裁剪依赖，并加入服务器手动构建发布入口。",
+  "description": "1.2.2：统一图片预上传审核路径，补充 Android 图片裁剪依赖，并加入服务器手动构建发布入口。",
+  "release_date": "2026-12-25"
+}

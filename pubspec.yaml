@@ -1,7 +1,7 @@
 name: treehole
 description: 树通 - 学生的匿名论坛
 publish_to: 'none'
-version: 1.2.1+6
+version: 1.2.2+7
 environment:
   sdk: ^3.8.0
 
