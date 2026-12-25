@@ -102,5 +102,7 @@ flutter {
 dependencies {
     // uCrop 2.2.11 references OkHttp and its transitive Okio runtime.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // The uCrop activity uses Theme.AppCompat.Light.NoActionBar in the app manifest.
+    implementation("androidx.appcompat:appcompat:1.7.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
