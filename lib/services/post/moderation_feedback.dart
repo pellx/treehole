@@ -38,6 +38,8 @@ const Map<String, String> moderationFeedback = {
   'nonsense': '请填写有意义的标题和正文',
 };
 
+const _moderationRetryHint = '如果你认为这是误判，请不要重复上传，稍后重试或联系客服';
+
 /// 根据后端返回的审核拒绝原因文本，提取 label 并返回对应文案
 ///
 /// 后端返回格式如: "图片违规: pornographic_adultContent(95%)"
@@ -61,5 +63,6 @@ String getModerationMessage(String rawReason) {
       .trim()
       .toLowerCase();
 
-  return moderationFeedback[firstLabel] ?? '内容包含违规信息';
+  final message = moderationFeedback[firstLabel] ?? '内容包含违规信息';
+  return '$message。$_moderationRetryHint。';
 }
